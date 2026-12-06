@@ -434,7 +434,7 @@ Usage: include "conduit-helm.probeEnabled" (dict "overrides" (list $spec.readine
 
 {{/*
 Body of an optional startupProbe (empty when no probe is configured). The probe is passed
-through as given; when it defines no handler (grpc, httpGet, tcpSocket or exec) the
+through as given (`enabled` is never rendered; `enabled: false` renders no probe); when it defines no handler (grpc, httpGet, tcpSocket or exec) the
 component's default handler (the one its readiness/liveness probes use) is added.
 Usage:
   {{- with include "conduit-helm.startupProbe" (dict "probe" $probe "handler" (dict "grpc" (dict "port" 5000))) }}
@@ -444,14 +444,34 @@ Usage:
 */}}
 {{- define "conduit-helm.startupProbe" -}}
 {{- $probe := deepCopy (default dict .probe) -}}
+{{- $disabled := and (kindIs "bool" $probe.enabled) (not $probe.enabled) -}}
+{{- $_ := unset $probe "enabled" -}}
 {{- $hasHandler := false -}}
 {{- range $k := list "grpc" "httpGet" "tcpSocket" "exec" -}}
 {{- if hasKey $probe $k -}}{{- $hasHandler = true -}}{{- end -}}
 {{- end -}}
-{{- if not (empty $probe) -}}
+{{- if and (not $disabled) (not (empty $probe)) -}}
 {{- if not $hasHandler -}}{{- $probe = merge $probe (deepCopy .handler) -}}{{- end -}}
 {{- toYaml $probe -}}
 {{- end -}}
+{{- end -}}
+
+{{/*
+Merge install.<module>.startupProbe over module-settings.startupProbe (renders YAML).
+When the module probe defines a handler, the module-settings handler is dropped so the
+result never holds two handlers; other fields are inherited.
+*/}}
+{{- define "conduit-helm.mergeStartupProbe" -}}
+{{- $base := deepCopy (default dict .module) -}}
+{{- $over := default dict .spec -}}
+{{- $has := false -}}
+{{- range $k := list "grpc" "httpGet" "tcpSocket" "exec" -}}
+{{- if hasKey $over $k -}}{{- $has = true -}}{{- end -}}
+{{- end -}}
+{{- if $has -}}
+{{- range $k := list "grpc" "httpGet" "tcpSocket" "exec" -}}{{- $_ := unset $base $k -}}{{- end -}}
+{{- end -}}
+{{- toYaml (mergeOverwrite $base (deepCopy $over)) -}}
 {{- end -}}
 
 {{/*

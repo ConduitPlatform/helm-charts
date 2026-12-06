@@ -132,10 +132,10 @@ global:
 
 ## Probes, strategy and priority
 
-- `startupProbe`: available on `admin`, `core`, `database`, `router`, `redis`, `module-settings` and `install.<module>` (`install.<module>` is merged over `module-settings`). It is rendered as given; when it has no handler the component's default one is added (gRPC on the container port, `httpGet /` on 8080 for admin, TCP on the redis port). Unset by default, so nothing is rendered.
-- `readinessProbe.enabled` / `livenessProbe.enabled`: set to `false` on a component, on `module-settings` or on `global.probes.readiness` / `global.probes.liveness` to omit that probe (component > `module-settings` > `global.probes` > enabled).
-- `strategy`: any Deployment `strategy` map on `admin`, `core`, `database`, `router`, `redis`, `module-settings` and `install.<module>`; nothing is rendered when empty (`redis.strategy` defaults to `type: Recreate`).
-- `priorityClassName`: on `global`, `module-settings` and every component (component > `module-settings` > `global`).
+- `startupProbe`: available on `admin`, `core`, `database`, `router`, `redis`, `module-settings` and `install.<module>` (`install.<module>` is merged over `module-settings`; if the module defines a handler, the `module-settings` handler is dropped). `enabled: false` omits the probe (also lets an install module opt out of `module-settings.startupProbe`). It is rendered as given; when it has no handler the component's default one is added (gRPC on the container port, `httpGet /` on 8080 for admin, TCP on the redis port). Unset by default, so nothing is rendered.
+- `readinessProbe.enabled` / `livenessProbe.enabled`: set to `false` to omit that probe. For `admin`, `core`, `database` and `router`: component > `global.probes.readiness` / `global.probes.liveness` > enabled. For `install.<module>`: `install.<module>` > `module-settings` > `global.probes` > enabled.
+- `strategy`: any Deployment `strategy` map on `admin`, `core`, `database`, `router`, `redis`, `module-settings` and `install.<module>` (a non-empty `install.<module>.strategy` replaces `module-settings.strategy`, no deep merge); nothing is rendered when empty (`redis.strategy` defaults to `type: Recreate`).
+- `priorityClassName`: on `global`, `module-settings` and every component. For `admin`, `core`, `database`, `router`, `redis` and `mongodb`: component > `global`. For `install.<module>`: `install.<module>` > `module-settings` > `global`. `module-settings` applies only to `install.*` modules.
 - `redis.resources` and `core.waitForRedis.resources` set container resources for Redis and the wait-for-redis init container.
 - `install.<module>.metrics` and `install.<module>.service` are optional for user-defined modules.
 
@@ -174,7 +174,7 @@ This CRD is also provided by default if you choose to deploy the Loki chart depe
 
 Keys are created in `<fullname>-secret`. With the default `nameOverride: conduit` and a typical `helm install conduit`, that is still `conduit-secret`. On upgrade the chart looks up the scoped name, then legacy `conduit-secret`, so MASTER_KEY/GRPC_KEY are reused for any release name as long as `nameOverride` stays `conduit` (or `existingSecret` is set). Changing `nameOverride` or `fullnameOverride` changes the new Secret name — the one footgun; lookup still copies keys from `conduit-secret` if that Secret exists. `helm.sh/resource-policy: keep`.
 
-The database module reads `DB_CONN_URI` and `DB_TYPE` from `conduit-database-secret`. Set `externalDatabase.existingSecret` to use your own Secret instead; the chart then does not render `conduit-database-secret`. Like `global.secret.existingSecret`, the Secret must already exist in the release namespace. It must contain `DB_CONN_URI` (the connection URI as a plain value, Kubernetes base64-encodes Secret data itself) and `DB_TYPE` (`mongodb` or `postgres`).
+The database module reads `DB_CONN_URI` and `DB_TYPE` from `conduit-database-secret`. Set `externalDatabase.existingSecret` to use your own Secret instead; the chart then does not render `conduit-database-secret`. Like `global.secret.existingSecret`, the Secret must already exist in the release namespace. It must contain `DB_CONN_URI` and `DB_TYPE` (`mongodb` or `postgres`). The decoded `DB_CONN_URI` value must be the plain connection URI (use `stringData`, or base64-encode it once under `data`), unlike `externalDatabase.url`, which is given base64-encoded. Do not point `externalDatabase.existingSecret` at the name `conduit-database-secret` while that Secret is still owned by the Helm release (a previous install without it): the upgrade would delete it.
 
 ## Values
 
@@ -246,8 +246,8 @@ The database module reads `DB_CONN_URI` and `DB_TYPE` from `conduit-database-sec
 | module-settings.service.annotations | object | `{}` | Service annotations |
 | module-settings.service.labels | object | `{}` | Service labels |
 | module-settings.service.tcp_port | int | `5000` | Service tcp port |
-| module-settings.startupProbe | object | `{}` | Startup probe for install.* modules (merged with `install.<module>.startupProbe`), rendered as given when non-empty. If it defines no handler (grpc/httpGet/tcpSocket/exec) the default grpc handler is used. |
-| module-settings.strategy | object | `{}` | Deployment strategy for install.* modules, merged with `install.<module>.strategy`; rendered when non-empty |
+| module-settings.startupProbe | object | `{}` | Startup probe for install.* modules (merged with `install.<module>.startupProbe`; a handler in the module probe replaces this one, `enabled: false` omits the probe), rendered as given when non-empty. If it defines no handler (grpc/httpGet/tcpSocket/exec) the default grpc handler is used. |
+| module-settings.strategy | object | `{}` | Deployment strategy for install.* modules, a non-empty `install.<module>.strategy` replaces it (no deep merge). Rendered when non-empty |
 | module-settings.tolerations | list | `[]` | Tolerations for install.* modules (overrides global.tolerations when set) |
 | module-settings.volumeMounts | list | `[]` | Additional volumeMounts |
 | module-settings.volumes | list | `[]` | Additional volumes |
@@ -271,15 +271,15 @@ The database module reads `DB_CONN_URI` and `DB_TYPE` from `conduit-database-sec
 | admin.ingress.extraPaths | list | `[]` | Additional ingress paths |
 | admin.ingress.hostName | string | `""` | Hostnames must be provided if Ingress is enabled. |
 | admin.ingress.ingressClassName | string | `""` | Defines which ingress controller will implement the resource |
-| admin.ingress.renderTls | bool | `true` | Render `spec.tls` on the Ingress. Set to false to keep the `https://` scheme derived from `tls` while leaving TLS termination to the ingress controller (e.g. its default certificate). |
-| admin.ingress.tls | list | `[]` | Ingress TLS configuration. A non-empty value also makes the generated default host URLs use `https://`. |
+| admin.ingress.renderTls | bool | `true` | Render `spec.tls` on the Ingress. Set to false to omit it, e.g. when TLS is terminated with the ingress controller's default certificate. |
+| admin.ingress.tls | list | `[]` | Ingress TLS configuration (rendered as `spec.tls` unless `renderTls` is false). |
 | admin.initContainers | list | `[]` | Init containers to add to the admin pod |
 | admin.livenessProbe | object | `{}` | Liveness probe overrides (initialDelaySeconds, periodSeconds, ...). Set `enabled: false` to omit the probe. |
 | admin.name | string | `"admin"` | Admin Panel name |
 | admin.nodeSelector | object | `{}` | nodeSelector (overrides global.nodeSelector when set) |
 | admin.podAnnotations | object | `{}` | Annotations to be added to admin pods |
 | admin.podLabels | object | `{}` | Labels to be added to admin pods |
-| admin.priorityClassName | string | `""` | Name of an existing PriorityClass for the pods (overrides module-settings/global `priorityClassName` when set) |
+| admin.priorityClassName | string | `""` | Name of an existing PriorityClass for the pods (overrides `global.priorityClassName` when set; `module-settings` does not apply to this component) |
 | admin.readinessProbe | object | `{}` | Readiness probe overrides (initialDelaySeconds, periodSeconds, ...). Set `enabled: false` to omit the probe. |
 | admin.replicas | int | `1` | Number of Admin Panel pods to run |
 | admin.resources | object | `{"limits":{"cpu":"200m","memory":"500Mi"},"requests":{"cpu":"100m","memory":"300Mi"}}` | Resource limits and requests for the Admin Panel |
@@ -335,7 +335,7 @@ The database module reads `DB_CONN_URI` and `DB_TYPE` from `conduit-database-sec
 | core.nodeSelector | object | `{}` | nodeSelector (overrides global.nodeSelector when set) |
 | core.podAnnotations | object | `{}` | Annotations to be added to core pods |
 | core.podLabels | object | `{}` | Labels to be added to core pods |
-| core.priorityClassName | string | `""` | Name of an existing PriorityClass for the pods (overrides module-settings/global `priorityClassName` when set) |
+| core.priorityClassName | string | `""` | Name of an existing PriorityClass for the pods (overrides `global.priorityClassName` when set; `module-settings` does not apply to this component) |
 | core.readinessProbe | object | `{}` | Readiness probe overrides (initialDelaySeconds, periodSeconds, ...). Set `enabled: false` to omit the probe. |
 | core.replicas | int | `1` | Number of Core pods to run |
 | core.resources | object | `{"limits":{"cpu":"200m","memory":"500Mi"},"requests":{"cpu":"100m","memory":"300Mi"}}` | Resource limits and requests for Core |
@@ -389,7 +389,7 @@ The database module reads `DB_CONN_URI` and `DB_TYPE` from `conduit-database-sec
 | database.nodeSelector | object | `{}` | nodeSelector (overrides global.nodeSelector when set) |
 | database.podAnnotations | object | `{}` | Annotations to be added to database pods |
 | database.podLabels | object | `{}` | Labels to be added to database pods |
-| database.priorityClassName | string | `""` | Name of an existing PriorityClass for the pods (overrides module-settings/global `priorityClassName` when set) |
+| database.priorityClassName | string | `""` | Name of an existing PriorityClass for the pods (overrides `global.priorityClassName` when set; `module-settings` does not apply to this component) |
 | database.readinessProbe | object | `{}` | Readiness probe overrides (initialDelaySeconds, periodSeconds, ...). Set `enabled: false` to omit the probe. |
 | database.replicas | int | `1` | Number of Database pods to run |
 | database.resources | object | `{"limits":{"cpu":"1000m","memory":"500Mi"},"requests":{"cpu":"100m","memory":"300Mi"}}` | Resource limits and requests for Database |
@@ -443,7 +443,7 @@ The database module reads `DB_CONN_URI` and `DB_TYPE` from `conduit-database-sec
 | router.nodeSelector | object | `{}` | nodeSelector (overrides global.nodeSelector when set) |
 | router.podAnnotations | object | `{}` | Annotations to be added to router pods |
 | router.podLabels | object | `{}` | Labels to be added to router pods |
-| router.priorityClassName | string | `""` | Name of an existing PriorityClass for the pods (overrides module-settings/global `priorityClassName` when set) |
+| router.priorityClassName | string | `""` | Name of an existing PriorityClass for the pods (overrides `global.priorityClassName` when set; `module-settings` does not apply to this component) |
 | router.readinessProbe | object | `{}` | Readiness probe overrides (initialDelaySeconds, periodSeconds, ...). Set `enabled: false` to omit the probe. |
 | router.replicas | int | `1` | Number of Router pods to run |
 | router.resources | object | `{"limits":{"cpu":"200m","memory":"500Mi"},"requests":{"cpu":"100m","memory":"300Mi"}}` | Resource limits and requests for Router |
@@ -530,7 +530,7 @@ The database module reads `DB_CONN_URI` and `DB_TYPE` from `conduit-database-sec
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
 | externalDatabase | object | `{"existingSecret":"","type":"","url":""}` | External Database section |
-| externalDatabase.existingSecret | string | `""` | Use this Secret instead of the chart-managed `conduit-database-secret` (which is then not rendered). It must contain the keys `DB_CONN_URI` (plain, not base64-encoded, connection URI) and `DB_TYPE` (`mongodb` or `postgres`). When set, `externalDatabase.url` and `externalDatabase.type` are ignored. |
+| externalDatabase.existingSecret | string | `""` | Use this Secret instead of the chart-managed `conduit-database-secret` (which is then not rendered). It must contain the keys `DB_CONN_URI` and `DB_TYPE` (`mongodb` or `postgres`). The decoded `DB_CONN_URI` value must be the plain connection URI (use `stringData`, or base64-encode it once under `data`), unlike `externalDatabase.url`, which is given base64-encoded. When set, `externalDatabase.url` and `externalDatabase.type` are ignored. Do not point this at the name `conduit-database-secret` while that Secret is still owned by the Helm release; the upgrade would delete it. |
 | externalDatabase.type | string | `""` | Database type. Can be 'mongodb' or 'postgres'. |
 | externalDatabase.url | string | `""` | URL for external Mongo or Postgres DB. Must be given in b64 format. |
 

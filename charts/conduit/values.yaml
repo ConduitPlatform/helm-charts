@@ -102,7 +102,7 @@ securityContext:
 # -- Metrics.disable flag is used to override the default ServiceMonitor installation, skipping its deployment for a specific service.
 # -- You may comment it out, if you wish to enable a specific metrics configuration for a microservice.
 # -- Every install.<module> entry may also set `priorityClassName`, `strategy`, `startupProbe`, `readinessProbe`/`livenessProbe` (incl. `enabled: false`)
-# -- and the other keys documented under `module-settings` (module value > module-settings > global). `metrics` and `service` are optional per module.
+# -- and the other keys documented under `module-settings` (install.<module> > module-settings > global; `module-settings` applies only to `install.*` modules). `metrics` and `service` are optional per module.
 
 install:
   authentication:
@@ -215,9 +215,9 @@ module-settings:
   nodeSelector: {}
   # -- Name of an existing PriorityClass for install.* modules (overrides global.priorityClassName when set)
   priorityClassName: ""
-  # -- Deployment strategy for install.* modules, merged with `install.<module>.strategy`; rendered when non-empty
+  # -- Deployment strategy for install.* modules; a non-empty `install.<module>.strategy` replaces it (no deep merge). Rendered when non-empty
   strategy: {}
-  # -- Startup probe for install.* modules (merged with `install.<module>.startupProbe`), rendered as given when non-empty. If it defines no handler (grpc/httpGet/tcpSocket/exec) the default grpc handler is used.
+  # -- Startup probe for install.* modules (merged with `install.<module>.startupProbe`; a handler in the module probe replaces this one, `enabled: false` omits the probe), rendered as given when non-empty. If it defines no handler (grpc/httpGet/tcpSocket/exec) the default grpc handler is used.
   startupProbe: {}
   # -- Readiness probe overrides (initialDelaySeconds, periodSeconds, ...). Set `enabled: false` to omit the probe.
   readinessProbe: {}
@@ -331,7 +331,7 @@ admin:
   tolerations: []
   # -- nodeSelector (overrides global.nodeSelector when set)
   nodeSelector: {}
-  # -- Name of an existing PriorityClass for the pods (overrides module-settings/global `priorityClassName` when set)
+  # -- Name of an existing PriorityClass for the pods (overrides `global.priorityClassName` when set; `module-settings` does not apply to this component)
   priorityClassName: ""
   # -- Deployment strategy, rendered as given when non-empty, e.g. `{type: Recreate}`
   strategy: {}
@@ -436,13 +436,12 @@ admin:
     #       port:
     #         name: use-annotation
 
-    # -- Ingress TLS configuration. A non-empty value also makes the generated default host URLs use `https://`.
+    # -- Ingress TLS configuration (rendered as `spec.tls` unless `renderTls` is false).
     tls: []
     # - hosts:
     #     - conduit-helm-admin.dev.quintessential.gr
     #   secretName: conduit-helm-admin-tls
-    # -- Render `spec.tls` on the Ingress. Set to false to keep the `https://` scheme derived from `tls` while leaving TLS
-    # termination to the ingress controller (e.g. its default certificate).
+    # -- Render `spec.tls` on the Ingress. Set to false to omit it, e.g. when TLS is terminated with the ingress controller's default certificate.
     renderTls: true
 
 # -- Core module
@@ -467,7 +466,7 @@ core:
   tolerations: []
   # -- nodeSelector (overrides global.nodeSelector when set)
   nodeSelector: {}
-  # -- Name of an existing PriorityClass for the pods (overrides module-settings/global `priorityClassName` when set)
+  # -- Name of an existing PriorityClass for the pods (overrides `global.priorityClassName` when set; `module-settings` does not apply to this component)
   priorityClassName: ""
   # -- Deployment strategy, rendered as given when non-empty, e.g. `{type: Recreate}`
   strategy: {}
@@ -658,7 +657,7 @@ database:
   tolerations: []
   # -- nodeSelector (overrides global.nodeSelector when set)
   nodeSelector: {}
-  # -- Name of an existing PriorityClass for the pods (overrides module-settings/global `priorityClassName` when set)
+  # -- Name of an existing PriorityClass for the pods (overrides `global.priorityClassName` when set; `module-settings` does not apply to this component)
   priorityClassName: ""
   # -- Deployment strategy, rendered as given when non-empty, e.g. `{type: Recreate}`
   strategy: {}
@@ -788,7 +787,7 @@ router:
   tolerations: []
   # -- nodeSelector (overrides global.nodeSelector when set)
   nodeSelector: {}
-  # -- Name of an existing PriorityClass for the pods (overrides module-settings/global `priorityClassName` when set)
+  # -- Name of an existing PriorityClass for the pods (overrides `global.priorityClassName` when set; `module-settings` does not apply to this component)
   priorityClassName: ""
   # -- Deployment strategy, rendered as given when non-empty, e.g. `{type: Recreate}`
   strategy: {}
@@ -971,7 +970,7 @@ redis:
   tolerations: []
   # -- nodeSelector (overrides global.nodeSelector when set)
   nodeSelector: {}
-  # -- Name of an existing PriorityClass for the pods (overrides module-settings/global `priorityClassName` when set)
+  # -- Name of an existing PriorityClass for the pods (overrides `global.priorityClassName` when set; `module-settings` does not apply to this component)
   priorityClassName: ""
   # -- Startup probe, rendered as given when non-empty. If it defines no handler (grpc/httpGet/tcpSocket/exec) a tcpSocket probe on the redis port is used.
   startupProbe: {}
@@ -1083,7 +1082,7 @@ mongodb:
   tolerations: []
   # -- nodeSelector (overrides global.nodeSelector when set)
   nodeSelector: {}
-  # -- Name of an existing PriorityClass for the pods (overrides module-settings/global `priorityClassName` when set)
+  # -- Name of an existing PriorityClass for the pods (overrides `global.priorityClassName` when set; `module-settings` does not apply to this component)
   priorityClassName: ""
 
   image:
@@ -1167,8 +1166,10 @@ externalDatabase:
   #
   url: ""
   # -- Use this Secret instead of the chart-managed `conduit-database-secret` (which is then not rendered).
-  # It must contain the keys `DB_CONN_URI` (plain, not base64-encoded, connection URI; Kubernetes encodes the Secret data itself)
-  # and `DB_TYPE` (`mongodb` or `postgres`). When set, `externalDatabase.url` and `externalDatabase.type` are ignored.
+  # It must contain the keys `DB_CONN_URI` and `DB_TYPE` (`mongodb` or `postgres`). The decoded `DB_CONN_URI` value must be the plain
+  # connection URI (use `stringData`, or base64-encode it once under `data`), unlike `externalDatabase.url`, which is given base64-encoded.
+  # When set, `externalDatabase.url` and `externalDatabase.type` are ignored.
+  # WARNING: do not point this at the name `conduit-database-secret` while that Secret is still owned by the Helm release; the upgrade would delete it.
   existingSecret: ""
 
 # -- Loki dependency (chart 6.55, SingleBinary + filesystem)
