@@ -132,7 +132,7 @@ global:
 
 ## Probes, strategy and priority
 
-- `startupProbe`: available on `admin`, `core`, `database`, `router`, `redis`, `module-settings` and `install.<module>` (`install.<module>` is merged over `module-settings`; if the module defines a handler, the `module-settings` handler is dropped). `enabled: false` omits the probe (also lets an install module opt out of `module-settings.startupProbe`). It is rendered as given; when it has no handler the component's default one is added (gRPC on the container port, `httpGet /` on 8080 for admin, TCP on the redis port). Unset by default, so nothing is rendered.
+- `startupProbe`: available on `admin`, `core`, `database`, `router`, `redis`, `module-settings` and `install.<module>` (`install.<module>` is merged over `module-settings`; if the module defines a handler, the `module-settings` handler is dropped). `enabled: false` omits the probe (also lets an install module opt out of `module-settings.startupProbe`). It is rendered as given; when it has no handler the component's default one is added (gRPC on the container port, `httpGet /` on 8080 for admin, TCP on the redis port). Unset by default, so nothing is rendered. `enabled: true` alone does not create a probe; at least one probe field must be set.
 - `readinessProbe.enabled` / `livenessProbe.enabled`: set to `false` to omit that probe. For `admin`, `core`, `database` and `router`: component > `global.probes.readiness` / `global.probes.liveness` > enabled. For `install.<module>`: `install.<module>` > `module-settings` > `global.probes` > enabled.
 - `strategy`: any Deployment `strategy` map on `admin`, `core`, `database`, `router`, `redis`, `module-settings` and `install.<module>` (a non-empty `install.<module>.strategy` replaces `module-settings.strategy`, no deep merge); nothing is rendered when empty (`redis.strategy` defaults to `type: Recreate`).
 - `priorityClassName`: on `global`, `module-settings` and every component. For `admin`, `core`, `database`, `router`, `redis` and `mongodb`: component > `global`. For `install.<module>`: `install.<module>` > `module-settings` > `global`. `module-settings` applies only to `install.*` modules.
@@ -141,7 +141,7 @@ global:
 
 ## Ingress TLS
 
-`<component>.ingress.tls` (`router`, `core`, `admin`) renders `spec.tls` and, when non-empty, makes the generated default host URLs (`__DEFAULT_HOST_URL`, `CONDUIT_API`) use `https://`. Set `<component>.ingress.renderTls: false` to keep the `https://` scheme but omit `spec.tls` from the Ingress, for example when TLS is terminated with the ingress controller's default certificate:
+`<component>.ingress.tls` (`router`, `core`, `admin`) renders `spec.tls`. For `core` and `router`, a non-empty `tls` also makes the generated default host URLs use `https://` (`__DEFAULT_HOST_URL` of core and router, and `CONDUIT_API` for the admin UI, which follows `core.ingress.tls`); `admin.ingress.tls` only affects the admin Ingress. Set `<component>.ingress.renderTls: false` to omit `spec.tls` from the Ingress while keeping that `https://` scheme, for example when TLS is terminated with the ingress controller's default certificate:
 
 ```yaml
 router:
