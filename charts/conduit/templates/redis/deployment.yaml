@@ -13,8 +13,10 @@ metadata:
     app: {{ template "conduit-helm.redis.fullname" . }}
 spec:
   replicas: {{ .Values.redis.replicas }}
+  {{- with .Values.redis.strategy }}
   strategy:
-    type: {{ .Values.redis.strategy.type }}
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
   selector:
     matchLabels:
       app: {{ template "conduit-helm.redis.fullname" . }}
@@ -43,8 +45,16 @@ spec:
             - "--appendfsync"
             - "everysec"
             {{- end }}
+          {{- with .Values.redis.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
           ports:
             - containerPort: {{ .Values.redis.port }}
+          {{- with include "conduit-helm.startupProbe" (dict "probe" .Values.redis.startupProbe "handler" (dict "tcpSocket" (dict "port" .Values.redis.port))) }}
+          startupProbe:
+            {{- . | nindent 12 }}
+          {{- end }}
           {{- with .Values.redis.envFrom }}
           envFrom:
             {{- toYaml . | nindent 12 }}

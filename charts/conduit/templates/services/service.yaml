@@ -1,9 +1,9 @@
 {{ $moduleSettings := index .Values "module-settings" }}
 {{- range $module, $spec := .Values.install -}}
-{{- $specService := $spec.service -}}
-{{- $specMetrics := $spec.metrics -}}
-{{- $specMetricsService := $spec.metrics.service -}}
-{{- $specServiceMonitor := (default (dict) $spec.metrics.serviceMonitor) -}}
+{{- $specService := default (dict) $spec.service -}}
+{{- $specMetrics := default (dict) $spec.metrics -}}
+{{- $specMetricsService := default (dict) $specMetrics.service -}}
+{{- $specServiceMonitor := default (dict) $specMetrics.serviceMonitor -}}
 {{- $appName := include "conduit-helm.resourceName" (dict "prefix" (include "conduit-helm.fullname" $) "suffix" $module) }}
 {{- if $spec.enabled }}
 ---
@@ -14,7 +14,7 @@ metadata:
   labels:
 {{ include "conduit-helm.labels" $ | indent 4 }}
     app: {{ $appName }}
-    {{- if $spec.metrics.enabled }}
+    {{- if $specMetrics.enabled }}
     metrics.conduit.dev/enabled: "true"
     {{- end }}
   {{- if $moduleSettings.service.labels }}
@@ -35,7 +35,7 @@ metadata:
     {{- toYaml $spec.service.annotations | nindent 4 }}
   {{- end }}
   {{- end }}
-  {{- if and $spec.metrics.enabled $.Values.prometheus.setup (not $.Values.global.enableServiceMonitors) (not $moduleSettings.metrics.serviceMonitor.enabled) (not $specServiceMonitor.enabled) }}
+  {{- if and $specMetrics.enabled $.Values.prometheus.setup (not $.Values.global.enableServiceMonitors) (not $moduleSettings.metrics.serviceMonitor.enabled) (not $specServiceMonitor.enabled) }}
     prometheus.io/scrape: "true"
     prometheus.io/port: "{{ default $moduleSettings.metrics.service.port $specMetricsService.port }}"
     prometheus.io/path: /metrics
@@ -50,7 +50,7 @@ spec:
       port: {{ default $moduleSettings.service.tcp_port $specService.tcp_port }}
       name: tcp
       targetPort: {{ coalesce $specService.grpc_port $spec.containerPort $moduleSettings.containerPort $.Values.global.config.grpc_port }}
-{{- if $spec.metrics.enabled }}
+{{- if $specMetrics.enabled }}
     - port: {{ default $moduleSettings.metrics.service.port $specMetricsService.port }}
       name: {{ default $moduleSettings.metrics.service.name $specMetricsService.name }}
       targetPort: {{ default $moduleSettings.metrics.service.targetPort $specMetricsService.targetPort }}

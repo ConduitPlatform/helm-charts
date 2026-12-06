@@ -12,6 +12,10 @@ metadata:
     app: {{ template "conduit-helm.core.fullname" . }}
 spec:
   replicas: {{ .Values.core.replicas }}
+  {{- with .Values.core.strategy }}
+  strategy:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
   selector:
     matchLabels:
 {{ include "conduit-helm.selectorLabels" . | indent 6 }}
@@ -39,6 +43,10 @@ spec:
           image: {{ include "conduit-helm.image" (dict "repository" .Values.core.waitForRedis.image.repository "tag" .Values.core.waitForRedis.image.tag "digest" .Values.core.waitForRedis.image.digest) }}
           imagePullPolicy: {{ .Values.core.waitForRedis.image.pullPolicy }}
           {{- include "conduit-helm.containerSecurityContext" (dict "root" . "component" dict) | nindent 10 }}
+          {{- with .Values.core.waitForRedis.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
           args: [ 'sh', '-c', 'until nc -z {{ template "conduit-helm.redis.fullname" . }} {{ .Values.redis.port }}; do echo "waiting for redis"; sleep 2; done; echo "ready!"' ]
         {{- end }}
         {{- with .Values.core.initContainers }}
@@ -68,6 +76,7 @@ spec:
             {{- end }}
           {{- $readiness := default (dict) .Values.core.readinessProbe }}
           {{- $liveness := default (dict) .Values.core.livenessProbe }}
+          {{- if eq (include "conduit-helm.probeEnabled" (dict "overrides" (list $readiness $.Values.global.probes.readiness))) "true" }}
           readinessProbe:
             grpc:
               port: {{ default .Values.global.config.grpc_port .Values.core.containerPort  }}
@@ -76,6 +85,8 @@ spec:
             timeoutSeconds: {{ default $.Values.global.probes.readiness.timeoutSeconds $readiness.timeoutSeconds }}
             successThreshold: {{ default $.Values.global.probes.readiness.successThreshold $readiness.successThreshold }}
             failureThreshold: {{ default $.Values.global.probes.readiness.failureThreshold $readiness.failureThreshold }}
+          {{- end }}
+          {{- if eq (include "conduit-helm.probeEnabled" (dict "overrides" (list $liveness $.Values.global.probes.liveness))) "true" }}
           livenessProbe:
             grpc:
               port: {{ default .Values.global.config.grpc_port .Values.core.containerPort }}
@@ -84,6 +95,11 @@ spec:
             timeoutSeconds: {{ default $.Values.global.probes.liveness.timeoutSeconds $liveness.timeoutSeconds }}
             successThreshold: {{ default $.Values.global.probes.liveness.successThreshold $liveness.successThreshold }}
             failureThreshold: {{ default $.Values.global.probes.liveness.failureThreshold $liveness.failureThreshold }}
+          {{- end }}
+          {{- with include "conduit-helm.startupProbe" (dict "probe" .Values.core.startupProbe "handler" (dict "grpc" (dict "port" (default .Values.global.config.grpc_port .Values.core.containerPort)))) }}
+          startupProbe:
+            {{- . | nindent 12 }}
+          {{- end }}
           env:
             - name: __DEFAULT_HOST_URL
               value: {{ template "conduit-helm.core.default_host" . }}

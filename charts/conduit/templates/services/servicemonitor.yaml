@@ -1,11 +1,11 @@
 {{ $moduleSettings := index .Values "module-settings" }}
 {{ $moduleSettingsMonitor := $moduleSettings.metrics.serviceMonitor.enabled}}
 {{- range $module, $spec := .Values.install -}}
-{{- $specMetrics := $spec.metrics -}}
-{{- $specMetricsService := $specMetrics.service -}}
-{{- $specServiceMonitor := $specMetrics.serviceMonitor -}}
+{{- $specMetrics := default (dict) $spec.metrics -}}
+{{- $specMetricsService := default (dict) $specMetrics.service -}}
+{{- $specServiceMonitor := default (dict) $specMetrics.serviceMonitor -}}
 {{- $appName := include "conduit-helm.resourceName" (dict "prefix" (include "conduit-helm.fullname" $) "suffix" $module) }}
-{{- if and $spec.enabled $spec.metrics.enabled }}
+{{- if and $spec.enabled $specMetrics.enabled }}
 {{- if or $.Values.global.enableServiceMonitors $specServiceMonitor $moduleSettingsMonitor }}
 ---
 apiVersion: {{ $.Values.global.serviceMonitorApi | default "monitoring.coreos.com/v1" }}

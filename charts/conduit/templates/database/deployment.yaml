@@ -13,6 +13,10 @@ metadata:
     app: {{ template "conduit-helm.database.fullname" . }}
 spec:
   replicas: {{ .Values.database.replicas }}
+  {{- with .Values.database.strategy }}
+  strategy:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
   selector:
     matchLabels:
 {{ include "conduit-helm.selectorLabels" . | indent 6 }}
@@ -55,12 +59,13 @@ spec:
             - configMapRef:
                 name: conduit-cm
             - secretRef:
-                name: conduit-database-secret
+                name: {{ include "conduit-helm.databaseSecretName" . }}
             {{- with .Values.database.envFrom }}
               {{- toYaml . | nindent 12 }}
             {{- end }}
           {{- $readiness := default (dict) .Values.database.readinessProbe }}
           {{- $liveness := default (dict) .Values.database.livenessProbe }}
+          {{- if eq (include "conduit-helm.probeEnabled" (dict "overrides" (list $readiness $.Values.global.probes.readiness))) "true" }}
           readinessProbe:
             grpc:
               port: {{ default .Values.global.config.grpc_port .Values.database.containerPort  }}
@@ -69,6 +74,8 @@ spec:
             timeoutSeconds: {{ default $.Values.global.probes.readiness.timeoutSeconds $readiness.timeoutSeconds }}
             successThreshold: {{ default $.Values.global.probes.readiness.successThreshold $readiness.successThreshold }}
             failureThreshold: {{ default $.Values.global.probes.readiness.failureThreshold $readiness.failureThreshold }}
+          {{- end }}
+          {{- if eq (include "conduit-helm.probeEnabled" (dict "overrides" (list $liveness $.Values.global.probes.liveness))) "true" }}
           livenessProbe:
             grpc:
               port: {{ default .Values.global.config.grpc_port .Values.database.containerPort  }}
@@ -77,6 +84,11 @@ spec:
             timeoutSeconds: {{ default $.Values.global.probes.liveness.timeoutSeconds $liveness.timeoutSeconds }}
             successThreshold: {{ default $.Values.global.probes.liveness.successThreshold $liveness.successThreshold }}
             failureThreshold: {{ default $.Values.global.probes.liveness.failureThreshold $liveness.failureThreshold }}
+          {{- end }}
+          {{- with include "conduit-helm.startupProbe" (dict "probe" .Values.database.startupProbe "handler" (dict "grpc" (dict "port" (default .Values.global.config.grpc_port .Values.database.containerPort)))) }}
+          startupProbe:
+            {{- . | nindent 12 }}
+          {{- end }}
           env:
             - name: SERVICE_URL
               value: {{ include "conduit-helm.resourceName" (dict "prefix" (include "conduit-helm.database.fullname" .) "suffix" "headless") }}:{{ .Values.database.service.tcp_port }}

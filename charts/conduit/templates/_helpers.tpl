@@ -156,6 +156,18 @@ Create database type variable.
 {{- end -}}
 {{- end }}
 
+{{/*
+Name of the Secret holding DB_CONN_URI and DB_TYPE for the database module.
+Uses externalDatabase.existingSecret when set, otherwise the chart-managed conduit-database-secret.
+*/}}
+{{- define "conduit-helm.databaseSecretName" -}}
+{{- if .Values.externalDatabase.existingSecret -}}
+{{- .Values.externalDatabase.existingSecret -}}
+{{- else -}}
+conduit-database-secret
+{{- end -}}
+{{- end }}
+
 {{- define "conduit-helm.lookupSecretKey" -}}
 {{- $name := include "conduit-helm.secretName" .root -}}
 {{- $found := lookup "v1" "Secret" .root.Release.Namespace $name | default dict -}}
@@ -375,7 +387,7 @@ Return the target Kubernetes version
 {{- end -}}
 
 {{/*
-affinity / tolerations / nodeSelector: component > module-settings > global
+affinity / tolerations / nodeSelector / priorityClassName: component > module-settings > global
 */}}
 {{- define "conduit-helm.podScheduling" -}}
 {{- $root := .root -}}
@@ -385,6 +397,7 @@ affinity / tolerations / nodeSelector: component > module-settings > global
 {{- $affinity := $component.affinity | default $moduleSettings.affinity | default $global.affinity -}}
 {{- $tolerations := $component.tolerations | default $moduleSettings.tolerations | default $global.tolerations -}}
 {{- $nodeSelector := $component.nodeSelector | default $moduleSettings.nodeSelector | default $global.nodeSelector -}}
+{{- $priorityClassName := $component.priorityClassName | default $moduleSettings.priorityClassName | default $global.priorityClassName -}}
 {{- if not (empty $affinity) }}
 affinity:
   {{- toYaml $affinity | nindent 2 }}
@@ -397,4 +410,54 @@ tolerations:
 nodeSelector:
   {{- toYaml $nodeSelector | nindent 2 }}
 {{- end }}
+{{- if $priorityClassName }}
+priorityClassName: {{ $priorityClassName | quote }}
+{{- end }}
+{{- end -}}
+
+{{/*
+Whether a probe is rendered. Precedence: component > module-settings > global.probes.<kind> > true.
+Only boolean `enabled` values are considered; renders the string "true" or "false".
+Usage: include "conduit-helm.probeEnabled" (dict "overrides" (list $spec.readinessProbe $moduleSettings.readinessProbe $.Values.global.probes.readiness))
+*/}}
+{{- define "conduit-helm.probeEnabled" -}}
+{{- $result := "true" -}}
+{{- $found := false -}}
+{{- range $o := .overrides -}}
+{{- if and (not $found) (kindIs "map" $o) (kindIs "bool" $o.enabled) -}}
+{{- $found = true -}}
+{{- $result = ternary "true" "false" $o.enabled -}}
+{{- end -}}
+{{- end -}}
+{{- $result -}}
+{{- end -}}
+
+{{/*
+Body of an optional startupProbe (empty when no probe is configured). The probe is passed
+through as given; when it defines no handler (grpc, httpGet, tcpSocket or exec) the
+component's default handler (the one its readiness/liveness probes use) is added.
+Usage:
+  {{- with include "conduit-helm.startupProbe" (dict "probe" $probe "handler" (dict "grpc" (dict "port" 5000))) }}
+  startupProbe:
+    {{- . | nindent 4 }}
+  {{- end }}
+*/}}
+{{- define "conduit-helm.startupProbe" -}}
+{{- $probe := deepCopy (default dict .probe) -}}
+{{- $hasHandler := false -}}
+{{- range $k := list "grpc" "httpGet" "tcpSocket" "exec" -}}
+{{- if hasKey $probe $k -}}{{- $hasHandler = true -}}{{- end -}}
+{{- end -}}
+{{- if not (empty $probe) -}}
+{{- if not $hasHandler -}}{{- $probe = merge $probe (deepCopy .handler) -}}{{- end -}}
+{{- toYaml $probe -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+Whether spec.tls is rendered on an Ingress (<component>.ingress.renderTls, default true).
+The `tls` value still decides the https:// scheme of the default-host helpers.
+*/}}
+{{- define "conduit-helm.ingress.renderTls" -}}
+{{- if and .tls (ne (toString .renderTls) "false") -}}true{{- end -}}
 {{- end -}}
