@@ -1084,6 +1084,12 @@ mongodb:
   nodeSelector: {}
   # -- Name of an existing PriorityClass for the pods (overrides `global.priorityClassName` when set; `module-settings` does not apply to this component)
   priorityClassName: ""
+  # -- Deployment strategy, rendered as given when non-empty (empty keeps the Kubernetes default). With persistence on a ReadWriteOnce volume, `{type: Recreate}` avoids multi-attach failures during rollouts.
+  strategy: {}
+  # -- Startup probe, rendered as given when non-empty. If it defines no handler (grpc/httpGet/tcpSocket/exec) a tcpSocket probe on the mongodb port is used.
+  startupProbe: {}
+  # -- MongoDB container resource requests/limits
+  resources: {}
 
   image:
     name: mongo

@@ -193,6 +193,9 @@
       "properties": {
         "enabled": { "type": "boolean" },
         "priorityClassName": { "type": "string" },
+        "strategy": { "type": "object", "additionalProperties": true },
+        "startupProbe": { "type": "object", "additionalProperties": true },
+        "resources": { "type": "object", "additionalProperties": true },
         "persistence": {
           "type": "object",
           "additionalProperties": true,
