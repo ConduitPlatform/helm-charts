@@ -47,7 +47,7 @@ spec:
               servicePort: {{ .Values.router.service.tcp_port }}
               {{- end }} 
           {{ if $extraPaths }}
-          {{ toYaml $extraPaths | indent 10 }}
+          {{- toYaml $extraPaths | nindent 10 }}
           {{- end }}
   {{- if .Values.router.ingress.tls }}
   tls:

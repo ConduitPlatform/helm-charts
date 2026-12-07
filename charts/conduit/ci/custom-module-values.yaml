@@ -1,0 +1,11 @@
+# A user-defined install module that sets neither `metrics` nor `service`.
+install:
+  custom:
+    enabled: true
+    image:
+      name: custom
+    priorityClassName: custom-priority
+    strategy:
+      type: Recreate
+    startupProbe:
+      failureThreshold: 15

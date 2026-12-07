@@ -35,12 +35,16 @@ global:
   # -- Global probe settings
   probes:
     readiness:
+      # -- Set to false to omit readiness probes everywhere (overridable per component with `readinessProbe.enabled`)
+      enabled: true
       initialDelaySeconds: 10
       periodSeconds: 5
       timeoutSeconds: 1
       successThreshold: 1
       failureThreshold: 5
     liveness:
+      # -- Set to false to omit liveness probes everywhere (overridable per component with `livenessProbe.enabled`)
+      enabled: true
       initialDelaySeconds: 20
       periodSeconds: 10
       timeoutSeconds: 1
@@ -64,6 +68,8 @@ global:
   tolerations: []
   # -- nodeSelector for all Deployments unless a component override is set
   nodeSelector: {}
+  # -- Name of an existing PriorityClass for all Deployments unless a component override is set
+  priorityClassName: ""
 
 # -- ServiceAccount configuration
 serviceAccount:
@@ -95,6 +101,8 @@ securityContext:
 # -- Options for which services to install. You may override the default 'module-settings' below. Image name is required, since every image name is unique.
 # -- Metrics.disable flag is used to override the default ServiceMonitor installation, skipping its deployment for a specific service.
 # -- You may comment it out, if you wish to enable a specific metrics configuration for a microservice.
+# -- Every install.<module> entry may also set `priorityClassName`, `strategy`, `startupProbe`, `readinessProbe`/`livenessProbe` (incl. `enabled: false`)
+# -- and the other keys documented under `module-settings` (install.<module> > module-settings > global; `module-settings` applies only to `install.*` modules). `metrics` and `service` are optional per module.
 
 install:
   authentication:
@@ -188,7 +196,7 @@ install:
 # -- Default module settings for the microservices (except Admin-UI, Core, Database, Router)
 module-settings:
   # -- Extra annotations
-  annotations: []
+  annotations: {}
 
   # -- Number of pods to run
   replicas: 1
@@ -205,6 +213,16 @@ module-settings:
   tolerations: []
   # -- nodeSelector for install.* modules (overrides global.nodeSelector when set)
   nodeSelector: {}
+  # -- Name of an existing PriorityClass for install.* modules (overrides global.priorityClassName when set)
+  priorityClassName: ""
+  # -- Deployment strategy for install.* modules; a non-empty `install.<module>.strategy` replaces it (no deep merge). Rendered when non-empty
+  strategy: {}
+  # -- Startup probe for install.* modules (merged with `install.<module>.startupProbe`; a handler in the module probe replaces this one, `enabled: false` omits the probe), rendered as given when non-empty. If it defines no handler (grpc/httpGet/tcpSocket/exec) the default grpc handler is used.
+  startupProbe: {}
+  # -- Readiness probe overrides (initialDelaySeconds, periodSeconds, ...). Set `enabled: false` to omit the probe.
+  readinessProbe: {}
+  # -- Liveness probe overrides (initialDelaySeconds, periodSeconds, ...). Set `enabled: false` to omit the probe.
+  livenessProbe: {}
 
   # -- Resource limits and requests
   resources:
@@ -296,7 +314,7 @@ admin:
   # -- Admin Panel name
   name: admin
   # -- Extra annotations
-  annotations: []
+  annotations: {}
 
   # -- Number of Admin Panel pods to run
   replicas: 1
@@ -313,6 +331,16 @@ admin:
   tolerations: []
   # -- nodeSelector (overrides global.nodeSelector when set)
   nodeSelector: {}
+  # -- Name of an existing PriorityClass for the pods (overrides `global.priorityClassName` when set; `module-settings` does not apply to this component)
+  priorityClassName: ""
+  # -- Deployment strategy, rendered as given when non-empty, e.g. `{type: Recreate}`
+  strategy: {}
+  # -- Startup probe, rendered as given when non-empty. If it defines no handler (grpc/httpGet/tcpSocket/exec) the default httpGet handler is used.
+  startupProbe: {}
+  # -- Readiness probe overrides (initialDelaySeconds, periodSeconds, ...). Set `enabled: false` to omit the probe.
+  readinessProbe: {}
+  # -- Liveness probe overrides (initialDelaySeconds, periodSeconds, ...). Set `enabled: false` to omit the probe.
+  livenessProbe: {}
 
   image:
     # -- Image name
@@ -408,7 +436,7 @@ admin:
     #       port:
     #         name: use-annotation
 
-    # -- Ingress TLS configuration
+    # -- Ingress TLS configuration (rendered as `spec.tls`).
     tls: []
     # - hosts:
     #     - conduit-helm-admin.dev.quintessential.gr
@@ -419,7 +447,7 @@ core:
   # -- Core name
   name: core
   # -- Extra annotations
-  annotations: []
+  annotations: {}
 
   # -- Number of Core pods to run
   replicas: 1
@@ -436,6 +464,16 @@ core:
   tolerations: []
   # -- nodeSelector (overrides global.nodeSelector when set)
   nodeSelector: {}
+  # -- Name of an existing PriorityClass for the pods (overrides `global.priorityClassName` when set; `module-settings` does not apply to this component)
+  priorityClassName: ""
+  # -- Deployment strategy, rendered as given when non-empty, e.g. `{type: Recreate}`
+  strategy: {}
+  # -- Startup probe, rendered as given when non-empty. If it defines no handler (grpc/httpGet/tcpSocket/exec) the default grpc handler is used.
+  startupProbe: {}
+  # -- Readiness probe overrides (initialDelaySeconds, periodSeconds, ...). Set `enabled: false` to omit the probe.
+  readinessProbe: {}
+  # -- Liveness probe overrides (initialDelaySeconds, periodSeconds, ...). Set `enabled: false` to omit the probe.
+  livenessProbe: {}
 
   image:
     # -- Image name
@@ -469,6 +507,8 @@ core:
       tag: "1.36.1"
       digest: ""
       pullPolicy: IfNotPresent
+    # -- Resource requests/limits for the wait-for-redis init container
+    resources: {}
 
   # -- Init containers to add to the core pod
   initContainers: []
@@ -581,11 +621,15 @@ core:
     #       port:
     #         name: use-annotation
 
-    # -- Ingress TLS configuration
+    # -- Ingress TLS configuration (rendered as `spec.tls`).
     tls: []
     # - hosts:
     #     - conduit-helm-admin-api.dev.quintessential.gr
     #   secretName: conduit-helm-admin-api-tls
+    # -- Scheme (`http` or `https`) of the public URLs generated from this ingress. Empty means `https` if `tls` is
+    # non-empty, otherwise `http`. Set `https` when TLS terminates in front of the Ingress (load balancer, the ingress
+    # controller's default certificate, a service mesh) and no `spec.tls` block is wanted.
+    scheme: ""
 
   # -- Alternative option for the host URL if ingress host is not defined.
   hostName: ""
@@ -595,7 +639,7 @@ database:
   # -- Database name
   name: database-provider
   # -- Extra annotations
-  annotations: []
+  annotations: {}
 
   # -- Number of Database pods to run
   replicas: 1
@@ -612,6 +656,16 @@ database:
   tolerations: []
   # -- nodeSelector (overrides global.nodeSelector when set)
   nodeSelector: {}
+  # -- Name of an existing PriorityClass for the pods (overrides `global.priorityClassName` when set; `module-settings` does not apply to this component)
+  priorityClassName: ""
+  # -- Deployment strategy, rendered as given when non-empty, e.g. `{type: Recreate}`
+  strategy: {}
+  # -- Startup probe, rendered as given when non-empty. If it defines no handler (grpc/httpGet/tcpSocket/exec) the default grpc handler is used.
+  startupProbe: {}
+  # -- Readiness probe overrides (initialDelaySeconds, periodSeconds, ...). Set `enabled: false` to omit the probe.
+  readinessProbe: {}
+  # -- Liveness probe overrides (initialDelaySeconds, periodSeconds, ...). Set `enabled: false` to omit the probe.
+  livenessProbe: {}
 
   image:
     # -- Image name
@@ -715,7 +769,7 @@ router:
   # -- Router name
   name: router
   # -- Extra annotations
-  annotations: []
+  annotations: {}
 
   # -- Number of Router pods to run
   replicas: 1
@@ -732,6 +786,16 @@ router:
   tolerations: []
   # -- nodeSelector (overrides global.nodeSelector when set)
   nodeSelector: {}
+  # -- Name of an existing PriorityClass for the pods (overrides `global.priorityClassName` when set; `module-settings` does not apply to this component)
+  priorityClassName: ""
+  # -- Deployment strategy, rendered as given when non-empty, e.g. `{type: Recreate}`
+  strategy: {}
+  # -- Startup probe, rendered as given when non-empty. If it defines no handler (grpc/httpGet/tcpSocket/exec) the default grpc handler is used.
+  startupProbe: {}
+  # -- Readiness probe overrides (initialDelaySeconds, periodSeconds, ...). Set `enabled: false` to omit the probe.
+  readinessProbe: {}
+  # -- Liveness probe overrides (initialDelaySeconds, periodSeconds, ...). Set `enabled: false` to omit the probe.
+  livenessProbe: {}
 
   image:
     # -- Image name
@@ -867,11 +931,15 @@ router:
     #       port:
     #         name: use-annotation
 
-    # -- Ingress TLS configuration
+    # -- Ingress TLS configuration (rendered as `spec.tls`).
     tls: []
     # - hosts:
     #     - conduit-helm-core.dev.quintessential.gr
     #   secretName: conduit-helm-core-tls
+    # -- Scheme (`http` or `https`) of the public URLs generated from this ingress. Empty means `https` if `tls` is
+    # non-empty, otherwise `http`. Set `https` when TLS terminates in front of the Ingress (load balancer, the ingress
+    # controller's default certificate, a service mesh) and no `spec.tls` block is wanted.
+    scheme: ""
 
   # -- Alternative option for the host URL if ingress host is not defined.
   hostName: ""
@@ -885,7 +953,7 @@ redis:
   # -- Redis name
   name: redis
   # -- Extra annotations
-  annotations: []
+  annotations: {}
 
   # -- Number of Redis pods to run
   replicas: 1
@@ -902,6 +970,12 @@ redis:
   tolerations: []
   # -- nodeSelector (overrides global.nodeSelector when set)
   nodeSelector: {}
+  # -- Name of an existing PriorityClass for the pods (overrides `global.priorityClassName` when set; `module-settings` does not apply to this component)
+  priorityClassName: ""
+  # -- Startup probe, rendered as given when non-empty. If it defines no handler (grpc/httpGet/tcpSocket/exec) a tcpSocket probe on the redis port is used.
+  startupProbe: {}
+  # -- Redis container resource requests/limits
+  resources: {}
 
   image:
     name: redis
@@ -920,6 +994,7 @@ redis:
     fsGroup: 999
     fsGroupChangePolicy: OnRootMismatch
 
+  # -- Deployment strategy, rendered as given when non-empty. `Recreate` (the default) is required while persistence uses a ReadWriteOnce volume, otherwise a rolling update can fail with a multi-attach error.
   strategy:
     type: Recreate
 
@@ -990,7 +1065,7 @@ mongodb:
   # -- MongoDB name
   name: mongodb
   # -- Extra annotations
-  annotations: []
+  annotations: {}
 
   # -- Number of Mongo pods to run
   replicas: 1
@@ -1007,6 +1082,14 @@ mongodb:
   tolerations: []
   # -- nodeSelector (overrides global.nodeSelector when set)
   nodeSelector: {}
+  # -- Name of an existing PriorityClass for the pods (overrides `global.priorityClassName` when set; `module-settings` does not apply to this component)
+  priorityClassName: ""
+  # -- Deployment strategy, rendered as given when non-empty (empty keeps the Kubernetes default). With persistence on a ReadWriteOnce volume, `{type: Recreate}` avoids multi-attach failures during rollouts.
+  strategy: {}
+  # -- Startup probe, rendered as given when non-empty. If it defines no handler (grpc/httpGet/tcpSocket/exec) a tcpSocket probe on the mongodb port is used.
+  startupProbe: {}
+  # -- MongoDB container resource requests/limits
+  resources: {}
 
   image:
     name: mongo
@@ -1088,6 +1171,14 @@ externalDatabase:
   # per-query gRPC overrides take precedence. Non-replica deployments are unaffected when using `primary`.
   #
   url: ""
+  # -- Use this Secret instead of the chart-managed `conduit-database-secret` (which is then not rendered).
+  # It must contain the key `DB_CONN_URI` and, unless `externalDatabase.type` is set, `DB_TYPE` (`mongodb` or `postgres`).
+  # The decoded `DB_CONN_URI` value must be the plain connection URI (use `stringData`, or base64-encode it once under `data`),
+  # unlike `externalDatabase.url`, which is given base64-encoded. When set, `externalDatabase.url` is ignored, and a non-empty
+  # `externalDatabase.type` is passed to the database container as the `DB_TYPE` environment variable (taking precedence over the Secret).
+  # The database container imports every key of this Secret via `envFrom`. Set `mongodb.enabled: false` when using an external database.
+  # WARNING: do not point this at the name `conduit-database-secret` while that Secret is still owned by the Helm release; the upgrade would delete it.
+  existingSecret: ""
 
 # -- Loki dependency (chart 6.55, SingleBinary + filesystem)
 loki:

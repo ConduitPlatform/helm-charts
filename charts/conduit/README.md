@@ -1,6 +1,6 @@
 # Conduit
 
-![Version: 0.2.14](https://img.shields.io/badge/Version-0.2.14-informational?style=flat-square)  ![Type: application](https://img.shields.io/badge/Type-application-informational?style=flat-square)  ![AppVersion: v0.16.17](https://img.shields.io/badge/AppVersion-v0.16.17-informational?style=flat-square)
+![Version: 0.2.15](https://img.shields.io/badge/Version-0.2.15-informational?style=flat-square)  ![Type: application](https://img.shields.io/badge/Type-application-informational?style=flat-square)  ![AppVersion: v0.16.17](https://img.shields.io/badge/AppVersion-v0.16.17-informational?style=flat-square)
 
 Conduit is a NodeJS-based Self-Hosted backend, that aims to cut down development times by providing ready-made modules that offer common functionality out of the box, and allowing maximum flexibility to add custom functionality.
 
@@ -79,7 +79,7 @@ b) External Redis. Set the `.Values.externalRedis.host` and the related values (
 
 a) Default Mongo image. Set `.Values.mongodb.enabled` to `true`, for this option.
 
-b) External Database, Mongo or Postgres. Set the `.Values.externalDatabase.url` along with its type, for this option.
+b) External Database, Mongo or Postgres. Set the `.Values.externalDatabase.url` along with its type, for this option. Alternatively, set `.Values.externalDatabase.existingSecret` to use a Secret you manage yourself (see [Secrets](#secrets)).
 
 3. Loki (optional)
 
@@ -105,7 +105,7 @@ Deploy the workload with module-config workers still disabled, then enable worke
 
 ## Pod scheduling
 
-Every Conduit Deployment (`admin`, `core`, `database`, `mongodb`, `redis`, `router`, and `install.*` modules) honors `affinity`, `tolerations`, and `nodeSelector`.
+Every Conduit Deployment (`admin`, `core`, `database`, `mongodb`, `redis`, `router`, and `install.*` modules) honors `affinity`, `tolerations`, `nodeSelector`, and `priorityClassName`.
 
 Set them under `global` to apply to all Deployments. A non-empty value on `admin`, `core`, `database`, `router`, `redis`, `mongodb`, `module-settings`, or `install.<module>` replaces the global value for that workload. `install.<module>` replaces `module-settings` when both are set.
 
@@ -130,6 +130,27 @@ global:
                   - arm64
 ```
 
+## Probes, strategy and priority
+
+- `startupProbe`: available on `admin`, `core`, `database`, `router`, `redis`, `module-settings` and `install.<module>` (`install.<module>` is merged over `module-settings`; if the module defines a handler, the `module-settings` handler is dropped). `enabled: false` omits the probe (also lets an install module opt out of `module-settings.startupProbe`). It is rendered as given; when it has no handler the component's default one is added (gRPC on the container port, `httpGet /` on 8080 for admin, TCP on the redis port). Unset by default, so nothing is rendered. `enabled: true` alone does not create a probe; at least one probe field must be set.
+- `readinessProbe.enabled` / `livenessProbe.enabled`: set to `false` to omit that probe. For `admin`, `core`, `database` and `router`: component > `global.probes.readiness` / `global.probes.liveness` > enabled. For `install.<module>`: `install.<module>` > `module-settings` > `global.probes` > enabled.
+- `strategy`: any Deployment `strategy` map on `admin`, `core`, `database`, `router`, `redis`, `module-settings` and `install.<module>` (a non-empty `install.<module>.strategy` replaces `module-settings.strategy`, no deep merge); nothing is rendered when empty (`redis.strategy` defaults to `type: Recreate`, which is required while Redis persistence uses a ReadWriteOnce volume). `mongodb.strategy` is also available and empty by default, which keeps the Kubernetes default.
+- `priorityClassName`: on `global`, `module-settings` and every component. For `admin`, `core`, `database`, `router`, `redis` and `mongodb`: component > `global`. For `install.<module>`: `install.<module>` > `module-settings` > `global`. `module-settings` applies only to `install.*` modules.
+- `redis.resources`, `mongodb.resources` and `core.waitForRedis.resources` set container resources for Redis, MongoDB and the wait-for-redis init container. `mongodb.startupProbe` works like the Redis one (default handler: TCP on the MongoDB port).
+- `install.<module>.metrics` and `install.<module>.service` are optional for user-defined modules.
+
+## Ingress TLS
+
+`<component>.ingress.tls` (`router`, `core`, `admin`) renders `spec.tls` from the list as given. The scheme of the generated public URLs (`__DEFAULT_HOST_URL` of core and router, and `CONDUIT_API` for the admin UI, which follows `core.ingress`) is `https` when the corresponding `tls` is non-empty and `http` otherwise. Set `core.ingress.scheme` / `router.ingress.scheme` to `https` (or `http`) to override that, for example when TLS terminates in front of the Ingress (a load balancer, the ingress controller's default certificate, a service mesh) and no `spec.tls` block is wanted. `admin.ingress.tls` only affects the admin Ingress.
+
+```yaml
+router:
+  ingress:
+    enabled: true
+    hostName: api.example.com
+    scheme: https
+```
+
 ## Label stability
 
 `helm.sh/chart` and `app.kubernetes.io/version` are omitted from common resource labels so chart bumps do not rewrite `metadata.labels`. They are set as annotations on Deployment, Service, and ServiceMonitor object metadata. Pod templates use `conduit-helm.podLabels` (selector labels, component `app`, and values `podLabels`). Selectors are unchanged.
@@ -149,6 +170,8 @@ This CRD is also provided by default if you choose to deploy the Loki chart depe
 ## Secrets
 
 Keys are created in `<fullname>-secret`. With the default `nameOverride: conduit` and a typical `helm install conduit`, that is still `conduit-secret`. On upgrade the chart looks up the scoped name, then legacy `conduit-secret`, so MASTER_KEY/GRPC_KEY are reused for any release name as long as `nameOverride` stays `conduit` (or `existingSecret` is set). Changing `nameOverride` or `fullnameOverride` changes the new Secret name — the one footgun; lookup still copies keys from `conduit-secret` if that Secret exists. `helm.sh/resource-policy: keep`.
+
+The database module reads `DB_CONN_URI` and `DB_TYPE` from `conduit-database-secret`. Set `externalDatabase.existingSecret` to use your own Secret instead; the chart then does not render `conduit-database-secret`. Like `global.secret.existingSecret`, the Secret must already exist in the release namespace. It must contain `DB_CONN_URI` and `DB_TYPE` (`mongodb` or `postgres`); `DB_TYPE` may be omitted if `externalDatabase.type` is set, in which case it is passed to the database container as an environment variable (which takes precedence over the Secret). The database container imports every key of the Secret via `envFrom`. Set `mongodb.enabled: false` when using an external database. The decoded `DB_CONN_URI` value must be the plain connection URI (use `stringData`, or base64-encode it once under `data`), unlike `externalDatabase.url`, which is given base64-encoded. Do not point `externalDatabase.existingSecret` at the name `conduit-database-secret` while that Secret is still owned by the Helm release (a previous install without it): the upgrade would delete it.
 
 ## Values
 
@@ -171,6 +194,9 @@ Keys are created in `<fullname>-secret`. With the default `nameOverride: conduit
 | global.image.repository | string | `"conduitplatform"` | Global repository option |
 | global.image.tag | string | `"latest"` | Overrides the global Conduit image tag whose default is the chart appVersion |
 | global.nodeSelector | object | `{}` | nodeSelector for all Deployments unless a component override is set |
+| global.priorityClassName | string | `""` | Name of an existing PriorityClass for all Deployments unless a component override is set |
+| global.probes.liveness.enabled | bool | `true` | Set to false to omit liveness probes everywhere (overridable per component with `livenessProbe.enabled`) |
+| global.probes.readiness.enabled | bool | `true` | Set to false to omit readiness probes everywhere (overridable per component with `readinessProbe.enabled`) |
 | global.secret.GRPC_KEY | string | `nil` | Optional GRPC Key override. Must be given in b64 format. |
 | global.secret.MASTER_KEY | string | `nil` | Master Secret override. Must be given in b64 format. |
 | global.secret.grpc_enable | bool | `true` | Optional GRPC Key option |
@@ -186,13 +212,14 @@ Keys are created in `<fullname>-secret`. With the default `nameOverride: conduit
 |-----|------|---------|-------------|
 | module-settings | object | | Default module settings for the microservices (except Admin-UI, Core, Database, Router) |
 | module-settings.affinity | object | `{}` | Pod affinity for install.* modules (overrides global.affinity when set) |
-| module-settings.annotations | list | `[]` | Extra annotations |
+| module-settings.annotations | object | `{}` | Extra annotations |
 | module-settings.containerPort | int | `5000` | Configure for the container port |
 | module-settings.env | list | `[]` | Extra environment variables |
 | module-settings.envFrom | list | `[]` | Extra envFrom |
 | module-settings.extraArgs | list | `[]` | Additional command line arguments |
 | module-settings.extraContainers | list | `[]` | Additional containers to be added |
 | module-settings.initContainers | list | `[]` | Init containers |
+| module-settings.livenessProbe | object | `{}` | Liveness probe overrides (initialDelaySeconds, periodSeconds, ...). Set `enabled: false` to omit the probe. |
 | module-settings.metrics.service.name | string | `"metrics"` | Metrics service name |
 | module-settings.metrics.service.port | int | `9100` | Metrics service port |
 | module-settings.metrics.service.targetPort | int | `9100` | Metrics service port |
@@ -208,12 +235,16 @@ Keys are created in `<fullname>-secret`. With the default `nameOverride: conduit
 | module-settings.nodeSelector | object | `{}` | nodeSelector for install.* modules (overrides global.nodeSelector when set) |
 | module-settings.podAnnotations | object | `{}` | Annotations |
 | module-settings.podLabels | object | `{}` | Labels |
+| module-settings.priorityClassName | string | `""` | Name of an existing PriorityClass for install.* modules (overrides global.priorityClassName when set) |
+| module-settings.readinessProbe | object | `{}` | Readiness probe overrides (initialDelaySeconds, periodSeconds, ...). Set `enabled: false` to omit the probe. |
 | module-settings.replicas | int | `1` | Number of pods to run |
 | module-settings.resources | object | `{"limits":{"cpu":"200m","memory":"500Mi"},"requests":{"cpu":"100m","memory":"300Mi"}}` | Resource limits and requests |
 | module-settings.service | object | `{"annotations":{},"labels":{},"tcp_port":5000}` | Service configuration |
 | module-settings.service.annotations | object | `{}` | Service annotations |
 | module-settings.service.labels | object | `{}` | Service labels |
 | module-settings.service.tcp_port | int | `5000` | Service tcp port |
+| module-settings.startupProbe | object | `{}` | Startup probe for install.* modules (merged with `install.<module>.startupProbe`; a handler in the module probe replaces this one, `enabled: false` omits the probe), rendered as given when non-empty. If it defines no handler (grpc/httpGet/tcpSocket/exec) the default grpc handler is used. |
+| module-settings.strategy | object | `{}` | Deployment strategy for install.* modules, a non-empty `install.<module>.strategy` replaces it (no deep merge). Rendered when non-empty |
 | module-settings.tolerations | list | `[]` | Tolerations for install.* modules (overrides global.tolerations when set) |
 | module-settings.volumeMounts | list | `[]` | Additional volumeMounts |
 | module-settings.volumes | list | `[]` | Additional volumes |
@@ -222,7 +253,7 @@ Keys are created in `<fullname>-secret`. With the default `nameOverride: conduit
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
 | admin.affinity | object | `{}` | Pod affinity (overrides global.affinity when set) |
-| admin.annotations | list | `[]` | Extra annotations |
+| admin.annotations | object | `{}` | Extra annotations |
 | admin.enabled | bool | `true` | Optional module. |
 | admin.env | list | `[]` | Extra environment variables to pass to the Admin Panel |
 | admin.envFrom | list | `[]` | Extra envFrom to pass to the Admin Panel |
@@ -237,12 +268,15 @@ Keys are created in `<fullname>-secret`. With the default `nameOverride: conduit
 | admin.ingress.extraPaths | list | `[]` | Additional ingress paths |
 | admin.ingress.hostName | string | `""` | Hostnames must be provided if Ingress is enabled. |
 | admin.ingress.ingressClassName | string | `""` | Defines which ingress controller will implement the resource |
-| admin.ingress.tls | list | `[]` | Ingress TLS configuration |
+| admin.ingress.tls | list | `[]` | Ingress TLS configuration (rendered as `spec.tls`). |
 | admin.initContainers | list | `[]` | Init containers to add to the admin pod |
+| admin.livenessProbe | object | `{}` | Liveness probe overrides (initialDelaySeconds, periodSeconds, ...). Set `enabled: false` to omit the probe. |
 | admin.name | string | `"admin"` | Admin Panel name |
 | admin.nodeSelector | object | `{}` | nodeSelector (overrides global.nodeSelector when set) |
 | admin.podAnnotations | object | `{}` | Annotations to be added to admin pods |
 | admin.podLabels | object | `{}` | Labels to be added to admin pods |
+| admin.priorityClassName | string | `""` | Name of an existing PriorityClass for the pods (overrides `global.priorityClassName` when set; `module-settings` does not apply to this component) |
+| admin.readinessProbe | object | `{}` | Readiness probe overrides (initialDelaySeconds, periodSeconds, ...). Set `enabled: false` to omit the probe. |
 | admin.replicas | int | `1` | Number of Admin Panel pods to run |
 | admin.resources | object | `{"limits":{"cpu":"200m","memory":"500Mi"},"requests":{"cpu":"100m","memory":"300Mi"}}` | Resource limits and requests for the Admin Panel |
 | admin.service.annotations | object | `{}` | Admin service annotations |
@@ -251,6 +285,8 @@ Keys are created in `<fullname>-secret`. With the default `nameOverride: conduit
 | admin.service.loadBalancerIP | string | `""` | LoadBalancer will get created with the IP specified in this field |
 | admin.service.nodePort | int | `31867` | Admin service http port for NodePort service type (only if `admin.service.type` is set to "NodePort") |
 | admin.service.type | string | `"ClusterIP"` | Admin service type |
+| admin.startupProbe | object | `{}` | Startup probe, rendered as given when non-empty. If it defines no handler (grpc/httpGet/tcpSocket/exec) the default httpGet handler is used. |
+| admin.strategy | object | `{}` | Deployment strategy, rendered as given when non-empty, e.g. `{type: Recreate}` |
 | admin.tolerations | list | `[]` | Tolerations (overrides global.tolerations when set) |
 | admin.volumeMounts | list | `[]` | Additional volumeMounts to the Admin main container |
 | admin.volumes | list | `[]` | Additional volumes to the Admin pod |
@@ -259,7 +295,7 @@ Keys are created in `<fullname>-secret`. With the default `nameOverride: conduit
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
 | core.affinity | object | `{}` | Pod affinity (overrides global.affinity when set) |
-| core.annotations | list | `[]` | Extra annotations |
+| core.annotations | object | `{}` | Extra annotations |
 | core.containerPort | int | `5000` | Configure for the container port |
 | core.env | list | `[]` | Extra environment variables to pass to the core |
 | core.envFrom | list | `[]` | Extra envFrom to pass to the core |
@@ -270,13 +306,15 @@ Keys are created in `<fullname>-secret`. With the default `nameOverride: conduit
 | core.image.name | string | `"conduit"` | Image name |
 | core.image.repository | string | `""` | Intended images are from Dockerhub registry. Reminder: use tag latest for them. |
 | core.image.tag | string | `""` (defaults to global.image.tag) | Tag to use for the Core image |
-| core.ingress | object | `{"annotations":null,"enabled":false,"extraPaths":[],"hostName":"","tls":[]}` | Enable an ingress resource for the Core |
+| core.ingress | object | `{"annotations":null,"enabled":false,"extraPaths":[],"hostName":"","scheme":"","tls":[]}` | Enable an ingress resource for the Core |
 | core.ingress.annotations | string | `nil` | Additional ingress annotations |
 | core.ingress.extraPaths | list | `[]` | Additional ingress paths |
 | core.ingress.hostName | string | `""` | Hostnames must be provided if Ingress is enabled. |
 | core.ingress.ingressClassName | string | `""` | Defines which ingress controller will implement the resource |
-| core.ingress.tls | list | `[]` | Ingress TLS configuration |
+| core.ingress.scheme | string | `""` | Scheme (`http` or `https`) of the public URLs generated from this ingress. Empty means `https` if `tls` is non-empty, otherwise `http`. Set `https` when TLS terminates in front of the Ingress (load balancer, the ingress controller's default certificate, a service mesh) and no `spec.tls` block is wanted. |
+| core.ingress.tls | list | `[]` | Ingress TLS configuration (rendered as `spec.tls`). |
 | core.initContainers | list | `[]` | Init containers to add to the core pod |
+| core.livenessProbe | object | `{}` | Liveness probe overrides (initialDelaySeconds, periodSeconds, ...). Set `enabled: false` to omit the probe. |
 | core.metrics.enabled | bool | `true` | Deploy metrics service |
 | core.metrics.service.name | string | `"metrics"` | Metrics service name |
 | core.metrics.service.port | int | `9100` | Metrics service port |
@@ -293,6 +331,8 @@ Keys are created in `<fullname>-secret`. With the default `nameOverride: conduit
 | core.nodeSelector | object | `{}` | nodeSelector (overrides global.nodeSelector when set) |
 | core.podAnnotations | object | `{}` | Annotations to be added to core pods |
 | core.podLabels | object | `{}` | Labels to be added to core pods |
+| core.priorityClassName | string | `""` | Name of an existing PriorityClass for the pods (overrides `global.priorityClassName` when set; `module-settings` does not apply to this component) |
+| core.readinessProbe | object | `{}` | Readiness probe overrides (initialDelaySeconds, periodSeconds, ...). Set `enabled: false` to omit the probe. |
 | core.replicas | int | `1` | Number of Core pods to run |
 | core.resources | object | `{"limits":{"cpu":"200m","memory":"500Mi"},"requests":{"cpu":"100m","memory":"300Mi"}}` | Resource limits and requests for Core |
 | core.service.annotations | object | `{}` | Core service annotations |
@@ -303,18 +343,21 @@ Keys are created in `<fullname>-secret`. With the default `nameOverride: conduit
 | core.service.socket_port | int | `3001` | Core service socket port |
 | core.service.tcp_port | int | `80` | Core service tcp port |
 | core.service.type | string | `"ClusterIP"` | Core service type |
+| core.startupProbe | object | `{}` | Startup probe, rendered as given when non-empty. If it defines no handler (grpc/httpGet/tcpSocket/exec) the default grpc handler is used. |
+| core.strategy | object | `{}` | Deployment strategy, rendered as given when non-empty, e.g. `{type: Recreate}` |
 | core.tolerations | list | `[]` | Tolerations (overrides global.tolerations when set) |
 | core.volumeMounts | list | `[]` | Additional volumeMounts to the core main container |
 | core.volumes | list | `[]` | Additional volumes to the core pod |
 | core.waitForRedis.image.pullPolicy | string | `"IfNotPresent"` | Image pull policy for the wait-for-redis init image |
 | core.waitForRedis.image.repository | string | `"busybox"` | Repository for the wait-for-redis init image (must include `nc`) |
 | core.waitForRedis.image.tag | string | `"1.36.1"` | Tag for the wait-for-redis init image |
+| core.waitForRedis.resources | object | `{}` | Resource requests/limits for the wait-for-redis init container |
 
 ## Database
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
 | database.affinity | object | `{}` | Pod affinity (overrides global.affinity when set) |
-| database.annotations | list | `[]` | Extra annotations |
+| database.annotations | object | `{}` | Extra annotations |
 | database.containerPort | int | `5000` | Configure for the container port |
 | database.env | list | `[]` | Extra environment variables to pass to the database |
 | database.envFrom | list | `[]` | Extra envFrom to pass to the database |
@@ -325,6 +368,7 @@ Keys are created in `<fullname>-secret`. With the default `nameOverride: conduit
 | database.image.repository | string | `""` | Intended images are from Dockerhub registry. Reminder: use tag latest for them. |
 | database.image.tag | string | `""` (defaults to global.image.tag) | Tag to use for the Database image |
 | database.initContainers | list | `[]` | Init containers to add to the database pod |
+| database.livenessProbe | object | `{}` | Liveness probe overrides (initialDelaySeconds, periodSeconds, ...). Set `enabled: false` to omit the probe. |
 | database.metrics.enabled | bool | `true` | Deploy metrics service |
 | database.metrics.service.name | string | `"metrics"` | Metrics service name |
 | database.metrics.service.port | int | `9100` | Metrics service port |
@@ -341,11 +385,15 @@ Keys are created in `<fullname>-secret`. With the default `nameOverride: conduit
 | database.nodeSelector | object | `{}` | nodeSelector (overrides global.nodeSelector when set) |
 | database.podAnnotations | object | `{}` | Annotations to be added to database pods |
 | database.podLabels | object | `{}` | Labels to be added to database pods |
+| database.priorityClassName | string | `""` | Name of an existing PriorityClass for the pods (overrides `global.priorityClassName` when set; `module-settings` does not apply to this component) |
+| database.readinessProbe | object | `{}` | Readiness probe overrides (initialDelaySeconds, periodSeconds, ...). Set `enabled: false` to omit the probe. |
 | database.replicas | int | `1` | Number of Database pods to run |
 | database.resources | object | `{"limits":{"cpu":"1000m","memory":"500Mi"},"requests":{"cpu":"100m","memory":"300Mi"}}` | Resource limits and requests for Database |
 | database.service.annotations | object | `{}` | Database service annotations |
 | database.service.labels | object | `{}` | Database service labels |
 | database.service.tcp_port | int | `5000` | Database service tcp port |
+| database.startupProbe | object | `{}` | Startup probe, rendered as given when non-empty. If it defines no handler (grpc/httpGet/tcpSocket/exec) the default grpc handler is used. |
+| database.strategy | object | `{}` | Deployment strategy, rendered as given when non-empty, e.g. `{type: Recreate}` |
 | database.tolerations | list | `[]` | Tolerations (overrides global.tolerations when set) |
 | database.volumeMounts | list | `[]` | Additional volumeMounts to the database main container |
 | database.volumes | list | `[]` | Additional volumes to the database pod |
@@ -354,7 +402,7 @@ Keys are created in `<fullname>-secret`. With the default `nameOverride: conduit
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
 | router.affinity | object | `{}` | Pod affinity (overrides global.affinity when set) |
-| router.annotations | list | `[]` | Extra annotations |
+| router.annotations | object | `{}` | Extra annotations |
 | router.containerPort | int | `5000` | Configure for the container port |
 | router.enabled | bool | `true` | Optional module. |
 | router.env | list | `[]` | Extra environment variables to pass to the router |
@@ -366,13 +414,15 @@ Keys are created in `<fullname>-secret`. With the default `nameOverride: conduit
 | router.image.name | string | `"router"` | Image name |
 | router.image.repository | string | `""` | Intended images are from Dockerhub registry. Reminder: use tag latest for them. |
 | router.image.tag | string | `""` (defaults to global.image.tag) | Tag to use for the Router image |
-| router.ingress | object | `{"annotations":null,"enabled":false,"extraPaths":[],"hostName":"","tls":[]}` | Enable an ingress resource for the Router |
+| router.ingress | object | `{"annotations":null,"enabled":false,"extraPaths":[],"hostName":"","scheme":"","tls":[]}` | Enable an ingress resource for the Router |
 | router.ingress.annotations | string | `nil` | Additional ingress annotations |
 | router.ingress.extraPaths | list | `[]` | Additional ingress paths |
 | router.ingress.hostName | string | `""` | Hostnames must be provided if Ingress is enabled. |
 | router.ingress.ingressClassName | string | `""` | Defines which ingress controller will implement the resource |
-| router.ingress.tls | list | `[]` | Ingress TLS configuration |
+| router.ingress.scheme | string | `""` | Scheme (`http` or `https`) of the public URLs generated from this ingress. Empty means `https` if `tls` is non-empty, otherwise `http`. Set `https` when TLS terminates in front of the Ingress (load balancer, the ingress controller's default certificate, a service mesh) and no `spec.tls` block is wanted. |
+| router.ingress.tls | list | `[]` | Ingress TLS configuration (rendered as `spec.tls`). |
 | router.initContainers | list | `[]` | Init containers to add to the router pod |
+| router.livenessProbe | object | `{}` | Liveness probe overrides (initialDelaySeconds, periodSeconds, ...). Set `enabled: false` to omit the probe. |
 | router.metrics.enabled | bool | `true` | Deploy metrics service |
 | router.metrics.service.name | string | `"metrics"` | Metrics service name |
 | router.metrics.service.port | int | `9100` | Metrics service port |
@@ -389,6 +439,8 @@ Keys are created in `<fullname>-secret`. With the default `nameOverride: conduit
 | router.nodeSelector | object | `{}` | nodeSelector (overrides global.nodeSelector when set) |
 | router.podAnnotations | object | `{}` | Annotations to be added to router pods |
 | router.podLabels | object | `{}` | Labels to be added to router pods |
+| router.priorityClassName | string | `""` | Name of an existing PriorityClass for the pods (overrides `global.priorityClassName` when set; `module-settings` does not apply to this component) |
+| router.readinessProbe | object | `{}` | Readiness probe overrides (initialDelaySeconds, periodSeconds, ...). Set `enabled: false` to omit the probe. |
 | router.replicas | int | `1` | Number of Router pods to run |
 | router.resources | object | `{"limits":{"cpu":"200m","memory":"500Mi"},"requests":{"cpu":"100m","memory":"300Mi"}}` | Resource limits and requests for Router |
 | router.service.annotations | object | `{}` | Router service annotations |
@@ -399,6 +451,8 @@ Keys are created in `<fullname>-secret`. With the default `nameOverride: conduit
 | router.service.socket_port | int | `3001` | Router service socket port |
 | router.service.tcp_port | int | `80` | Router service tcp port |
 | router.service.type | string | `"ClusterIP"` | Router service type |
+| router.startupProbe | object | `{}` | Startup probe, rendered as given when non-empty. If it defines no handler (grpc/httpGet/tcpSocket/exec) the default grpc handler is used. |
+| router.strategy | object | `{}` | Deployment strategy, rendered as given when non-empty, e.g. `{type: Recreate}` |
 | router.tolerations | list | `[]` | Tolerations (overrides global.tolerations when set) |
 | router.volumeMounts | list | `[]` | Additional volumeMounts to the router main container |
 | router.volumes | list | `[]` | Additional volumes to the router pod |
@@ -407,7 +461,7 @@ Keys are created in `<fullname>-secret`. With the default `nameOverride: conduit
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
 | redis.affinity | object | `{}` | Pod affinity (overrides global.affinity when set) |
-| redis.annotations | list | `[]` | Extra annotations |
+| redis.annotations | object | `{}` | Extra annotations |
 | redis.enabled | bool | `true` | Optional module. If set to false, you may specify an external redis URL in the following section. |
 | redis.env | list | `[]` | Extra environment variables to pass to the redis |
 | redis.envFrom | list | `[]` | Extra envFrom to pass to the redis |
@@ -420,10 +474,14 @@ Keys are created in `<fullname>-secret`. With the default `nameOverride: conduit
 | redis.nodeSelector | object | `{}` | nodeSelector (overrides global.nodeSelector when set) |
 | redis.podAnnotations | object | `{}` | Annotations to be added to redis pods |
 | redis.podLabels | object | `{}` | Labels to be added to redis pods |
+| redis.priorityClassName | string | `""` | Name of an existing PriorityClass for the pods (overrides global.priorityClassName when set) |
 | redis.replicas | int | `1` | Number of Redis pods to run |
+| redis.resources | object | `{}` | Redis container resource requests/limits |
 | redis.service | object | `{"annotations":{},"labels":{}}` | Storage service configuration |
 | redis.service.annotations | object | `{}` | Storage service annotations |
 | redis.service.labels | object | `{}` | Storage service labels |
+| redis.startupProbe | object | `{}` | Startup probe, rendered as given when non-empty. If it defines no handler (grpc/httpGet/tcpSocket/exec) a tcpSocket probe on the redis port is used. |
+| redis.strategy | object | `{"type":"Recreate"}` | Deployment strategy, rendered as given when non-empty. `Recreate` (the default) is required while persistence uses a ReadWriteOnce volume, otherwise a rolling update can fail with a multi-attach error. |
 | redis.tolerations | list | `[]` | Tolerations (overrides global.tolerations when set) |
 | redis.volumeMounts | list | `[]` | Additional volumeMounts to the redis main container |
 | redis.volumes | list | `[]` | Additional volumes to the redis pod |
@@ -441,7 +499,7 @@ Keys are created in `<fullname>-secret`. With the default `nameOverride: conduit
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
 | mongodb.affinity | object | `{}` | Pod affinity (overrides global.affinity when set) |
-| mongodb.annotations | list | `[]` | Extra annotations |
+| mongodb.annotations | object | `{}` | Extra annotations |
 | mongodb.enabled | bool | `true` | Optional module. If set to false, specify an external MongoDB or Postgres URL in the following section. |
 | mongodb.env | list | `[]` | Extra environment variables to pass to the mongodb |
 | mongodb.envFrom | list | `[]` | Extra envFrom to pass to the mongodb |
@@ -455,10 +513,14 @@ Keys are created in `<fullname>-secret`. With the default `nameOverride: conduit
 | mongodb.podAnnotations | object | `{}` | Annotations to be added to mongo pods |
 | mongodb.podLabels | object | `{}` | Labels to be added to mongo pods |
 | mongodb.port | int | `27017` | Configure for the container port |
+| mongodb.priorityClassName | string | `""` | Name of an existing PriorityClass for the pods (overrides global.priorityClassName when set) |
 | mongodb.replicas | int | `1` | Number of Mongo pods to run |
+| mongodb.resources | object | `{}` | MongoDB container resource requests/limits |
 | mongodb.service | object | `{"annotations":{},"labels":{}}` | Mongo service configuration |
 | mongodb.service.annotations | object | `{}` | Mongo service annotations |
 | mongodb.service.labels | object | `{}` | Mongo service labels |
+| mongodb.startupProbe | object | `{}` | Startup probe, rendered as given when non-empty. If it defines no handler (grpc/httpGet/tcpSocket/exec) a tcpSocket probe on the mongodb port is used. |
+| mongodb.strategy | object | `{}` | Deployment strategy, rendered as given when non-empty (empty keeps the Kubernetes default). With persistence on a ReadWriteOnce volume, `{type: Recreate}` avoids multi-attach failures during rollouts. |
 | mongodb.tolerations | list | `[]` | Tolerations (overrides global.tolerations when set) |
 | mongodb.volumeMounts | list | `[]` | Additional volumeMounts to the mongodb main container |
 | mongodb.volumes | list | `[]` | Additional volumes to the mongodb pod |
@@ -466,7 +528,8 @@ Keys are created in `<fullname>-secret`. With the default `nameOverride: conduit
 ## External Database
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
-| externalDatabase | object | `{"type":"","url":""}` | External Database section |
+| externalDatabase | object | `{"existingSecret":"","type":"","url":""}` | External Database section |
+| externalDatabase.existingSecret | string | `""` | Use this Secret instead of the chart-managed `conduit-database-secret` (which is then not rendered). It must contain the key `DB_CONN_URI` and, unless `externalDatabase.type` is set, `DB_TYPE` (`mongodb` or `postgres`). The decoded `DB_CONN_URI` value must be the plain connection URI (use `stringData`, or base64-encode it once under `data`), unlike `externalDatabase.url`, which is given base64-encoded. When set, `externalDatabase.url` is ignored, and a non-empty `externalDatabase.type` is passed to the database container as the `DB_TYPE` environment variable (taking precedence over the Secret). The database container imports every key of this Secret via `envFrom`. Set `mongodb.enabled: false` when using an external database. Do not point this at the name `conduit-database-secret` while that Secret is still owned by the Helm release; the upgrade would delete it. |
 | externalDatabase.type | string | `""` | Database type. Can be 'mongodb' or 'postgres'. |
 | externalDatabase.url | string | `""` | URL for external Mongo or Postgres DB. Must be given in b64 format. |
 

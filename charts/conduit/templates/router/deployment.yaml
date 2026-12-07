@@ -14,6 +14,10 @@ metadata:
     app: {{ template "conduit-helm.router.fullname" . }}
 spec:
   replicas: {{ .Values.router.replicas }}
+  {{- with .Values.router.strategy }}
+  strategy:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
   selector:
     matchLabels:
 {{ include "conduit-helm.selectorLabels" . | indent 6 }}
@@ -56,6 +60,7 @@ spec:
             - containerPort: 3001
           {{- $readiness := default (dict) .Values.router.readinessProbe }}
           {{- $liveness := default (dict) .Values.router.livenessProbe }}
+          {{- if eq (include "conduit-helm.probeEnabled" (dict "overrides" (list $readiness $.Values.global.probes.readiness))) "true" }}
           readinessProbe:
             grpc:
               port: {{ default .Values.global.config.grpc_port .Values.router.containerPort }}
@@ -64,6 +69,8 @@ spec:
             timeoutSeconds: {{ default $.Values.global.probes.readiness.timeoutSeconds $readiness.timeoutSeconds }}
             successThreshold: {{ default $.Values.global.probes.readiness.successThreshold $readiness.successThreshold }}
             failureThreshold: {{ default $.Values.global.probes.readiness.failureThreshold $readiness.failureThreshold }}
+          {{- end }}
+          {{- if eq (include "conduit-helm.probeEnabled" (dict "overrides" (list $liveness $.Values.global.probes.liveness))) "true" }}
           livenessProbe:
             grpc:
               port: {{ default .Values.global.config.grpc_port .Values.router.containerPort }}
@@ -72,6 +79,11 @@ spec:
             timeoutSeconds: {{ default $.Values.global.probes.liveness.timeoutSeconds $liveness.timeoutSeconds }}
             successThreshold: {{ default $.Values.global.probes.liveness.successThreshold $liveness.successThreshold }}
             failureThreshold: {{ default $.Values.global.probes.liveness.failureThreshold $liveness.failureThreshold }}
+          {{- end }}
+          {{- with include "conduit-helm.startupProbe" (dict "probe" .Values.router.startupProbe "handler" (dict "grpc" (dict "port" (default .Values.global.config.grpc_port .Values.router.containerPort)))) }}
+          startupProbe:
+            {{- . | nindent 12 }}
+          {{- end }}
           envFrom:
             - configMapRef:
                 name: conduit-cm

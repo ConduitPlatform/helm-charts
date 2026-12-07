@@ -74,10 +74,8 @@ Usage: include "conduit-helm.resourceName" (dict "prefix" $prefix "suffix" $suff
 Create Conduit core default host.
 */}}
 {{- define "conduit-helm.core.default_host" -}}
-{{- if and .Values.core.ingress.enabled .Values.core.ingress.hostName (not .Values.core.ingress.tls) }}
-{{- printf "http://%s" .Values.core.ingress.hostName -}}
-{{- else if and .Values.core.ingress.enabled .Values.core.ingress.hostName .Values.core.ingress.tls -}}
-{{- printf "https://%s" .Values.core.ingress.hostName -}}
+{{- if and .Values.core.ingress.enabled .Values.core.ingress.hostName -}}
+{{- printf "%s://%s" (include "conduit-helm.ingress.scheme" .Values.core.ingress) .Values.core.ingress.hostName -}}
 {{- else -}}
 {{- printf "%s" .Values.core.hostName -}}
 {{- end -}}
@@ -87,10 +85,8 @@ Create Conduit core default host.
 Create Conduit router default host.
 */}}
 {{- define "conduit-helm.router.default_host" -}}
-{{- if and .Values.router.ingress.enabled .Values.router.ingress.hostName (not .Values.router.ingress.tls) }}
-{{- printf "http://%s" .Values.router.ingress.hostName -}}
-{{- else if and .Values.router.ingress.enabled .Values.router.ingress.hostName .Values.router.ingress.tls -}}
-{{- printf "https://%s" .Values.router.ingress.hostName -}}
+{{- if and .Values.router.ingress.enabled .Values.router.ingress.hostName -}}
+{{- printf "%s://%s" (include "conduit-helm.ingress.scheme" .Values.router.ingress) .Values.router.ingress.hostName -}}
 {{- else -}}
 {{- printf "%s" .Values.router.hostName -}}
 {{- end -}}
@@ -100,10 +96,8 @@ Create Conduit router default host.
 Create Conduit API URL which is used by the admin module.
 */}}
 {{- define "conduit-helm.conduit.api" -}}
-{{- if and .Values.core.ingress.enabled (not .Values.core.ingress.tls) }}
-{{- printf "http://%s" .Values.core.ingress.hostName -}}
-{{- else if and .Values.core.ingress.enabled .Values.core.ingress.tls -}}
-{{- printf "https://%s" .Values.core.ingress.hostName  -}}
+{{- if .Values.core.ingress.enabled -}}
+{{- printf "%s://%s" (include "conduit-helm.ingress.scheme" .Values.core.ingress) .Values.core.ingress.hostName -}}
 {{- end -}}
 {{- end -}}
 
@@ -153,6 +147,18 @@ Create database type variable.
 {{- .Values.global.secret.existingSecret -}}
 {{- else -}}
 {{- include "conduit-helm.resourceName" (dict "prefix" (include "conduit-helm.fullname" .) "suffix" "secret") }}
+{{- end -}}
+{{- end }}
+
+{{/*
+Name of the Secret holding DB_CONN_URI and DB_TYPE for the database module.
+Uses externalDatabase.existingSecret when set, otherwise the chart-managed conduit-database-secret.
+*/}}
+{{- define "conduit-helm.databaseSecretName" -}}
+{{- if .Values.externalDatabase.existingSecret -}}
+{{- .Values.externalDatabase.existingSecret -}}
+{{- else -}}
+conduit-database-secret
 {{- end -}}
 {{- end }}
 
@@ -375,7 +381,7 @@ Return the target Kubernetes version
 {{- end -}}
 
 {{/*
-affinity / tolerations / nodeSelector: component > module-settings > global
+affinity / tolerations / nodeSelector / priorityClassName: component > module-settings > global
 */}}
 {{- define "conduit-helm.podScheduling" -}}
 {{- $root := .root -}}
@@ -385,6 +391,7 @@ affinity / tolerations / nodeSelector: component > module-settings > global
 {{- $affinity := $component.affinity | default $moduleSettings.affinity | default $global.affinity -}}
 {{- $tolerations := $component.tolerations | default $moduleSettings.tolerations | default $global.tolerations -}}
 {{- $nodeSelector := $component.nodeSelector | default $moduleSettings.nodeSelector | default $global.nodeSelector -}}
+{{- $priorityClassName := $component.priorityClassName | default $moduleSettings.priorityClassName | default $global.priorityClassName -}}
 {{- if not (empty $affinity) }}
 affinity:
   {{- toYaml $affinity | nindent 2 }}
@@ -397,4 +404,74 @@ tolerations:
 nodeSelector:
   {{- toYaml $nodeSelector | nindent 2 }}
 {{- end }}
+{{- if $priorityClassName }}
+priorityClassName: {{ $priorityClassName | quote }}
+{{- end }}
+{{- end -}}
+
+{{/*
+Whether a probe is rendered. Precedence: component > module-settings > global.probes.<kind> > true.
+Only boolean `enabled` values are considered; renders the string "true" or "false".
+Usage: include "conduit-helm.probeEnabled" (dict "overrides" (list $spec.readinessProbe $moduleSettings.readinessProbe $.Values.global.probes.readiness))
+*/}}
+{{- define "conduit-helm.probeEnabled" -}}
+{{- $result := "true" -}}
+{{- $found := false -}}
+{{- range $o := .overrides -}}
+{{- if and (not $found) (kindIs "map" $o) (kindIs "bool" $o.enabled) -}}
+{{- $found = true -}}
+{{- $result = ternary "true" "false" $o.enabled -}}
+{{- end -}}
+{{- end -}}
+{{- $result -}}
+{{- end -}}
+
+{{/*
+Body of an optional startupProbe (empty when no probe is configured). The probe is passed
+through as given (`enabled` is never rendered; `enabled: false` renders no probe); when it defines no handler (grpc, httpGet, tcpSocket or exec) the
+component's default handler (the one its readiness/liveness probes use) is added.
+Usage:
+  {{- with include "conduit-helm.startupProbe" (dict "probe" $probe "handler" (dict "grpc" (dict "port" 5000))) }}
+  startupProbe:
+    {{- . | nindent 4 }}
+  {{- end }}
+*/}}
+{{- define "conduit-helm.startupProbe" -}}
+{{- $probe := deepCopy (default dict .probe) -}}
+{{- $disabled := and (kindIs "bool" $probe.enabled) (not $probe.enabled) -}}
+{{- $_ := unset $probe "enabled" -}}
+{{- $hasHandler := false -}}
+{{- range $k := list "grpc" "httpGet" "tcpSocket" "exec" -}}
+{{- if hasKey $probe $k -}}{{- $hasHandler = true -}}{{- end -}}
+{{- end -}}
+{{- if and (not $disabled) (not (empty $probe)) -}}
+{{- if not $hasHandler -}}{{- $probe = merge $probe (deepCopy .handler) -}}{{- end -}}
+{{- toYaml $probe -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+Merge install.<module>.startupProbe over module-settings.startupProbe (renders YAML).
+When the module probe defines a handler, the module-settings handler is dropped so the
+result never holds two handlers; other fields are inherited.
+*/}}
+{{- define "conduit-helm.mergeStartupProbe" -}}
+{{- $base := deepCopy (default dict .module) -}}
+{{- $over := default dict .spec -}}
+{{- $has := false -}}
+{{- range $k := list "grpc" "httpGet" "tcpSocket" "exec" -}}
+{{- if hasKey $over $k -}}{{- $has = true -}}{{- end -}}
+{{- end -}}
+{{- if $has -}}
+{{- range $k := list "grpc" "httpGet" "tcpSocket" "exec" -}}{{- $_ := unset $base $k -}}{{- end -}}
+{{- end -}}
+{{- toYaml (mergeOverwrite $base (deepCopy $over)) -}}
+{{- end -}}
+
+{{/*
+URL scheme of the public URLs generated from an Ingress (<component>.ingress.scheme).
+Empty means https when `tls` is non-empty and http otherwise.
+*/}}
+{{- define "conduit-helm.ingress.scheme" -}}
+{{- .scheme | default (ternary "https" "http" (not (empty .tls))) -}}
 {{- end -}}

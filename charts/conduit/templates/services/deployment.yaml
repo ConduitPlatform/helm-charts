@@ -1,8 +1,8 @@
 {{ $moduleSettings := index .Values "module-settings" }}
 {{- range $module, $spec := .Values.install -}}
-{{- $specService := $spec.service -}}
-{{- $specMetrics := $spec.metrics -}}
-{{- $specMetricsService := $spec.metrics.service -}}
+{{- $specService := default (dict) $spec.service -}}
+{{- $specMetrics := default (dict) $spec.metrics -}}
+{{- $specMetricsService := default (dict) $specMetrics.service -}}
 {{- $appName := include "conduit-helm.resourceName" (dict "prefix" (include "conduit-helm.fullname" $) "suffix" $module) -}}
 {{- $headlessName := include "conduit-helm.resourceName" (dict "prefix" (include "conduit-helm.fullname" $) "suffix" (printf "%s-headless" $module)) -}}
 {{- $extraPodLabels := mergeOverwrite (deepCopy (default dict $moduleSettings.podLabels)) (default dict $spec.podLabels) -}}
@@ -26,6 +26,10 @@ metadata:
     app: {{ $appName }}
 spec:
   replicas: {{ default $moduleSettings.replicas $spec.replicas }}
+  {{- with $spec.strategy | default $moduleSettings.strategy }}
+  strategy:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
   selector:
     matchLabels:
 {{ include "conduit-helm.selectorLabels" $ | indent 6 }}
@@ -81,6 +85,7 @@ spec:
           {{- $moduleReadiness := default (dict) $moduleSettings.readinessProbe }}
           {{- $specLiveness := default (dict) $spec.livenessProbe }}
           {{- $moduleLiveness := default (dict) $moduleSettings.livenessProbe }}
+          {{- if eq (include "conduit-helm.probeEnabled" (dict "overrides" (list $specReadiness $moduleReadiness $.Values.global.probes.readiness))) "true" }}
           readinessProbe:
             grpc:
               port: {{ coalesce $spec.containerPort $moduleSettings.containerPort $.Values.global.config.grpc_port }}
@@ -89,6 +94,8 @@ spec:
             timeoutSeconds: {{ coalesce $specReadiness.timeoutSeconds $moduleReadiness.timeoutSeconds $.Values.global.probes.readiness.timeoutSeconds }}
             successThreshold: {{ coalesce $specReadiness.successThreshold $moduleReadiness.successThreshold $.Values.global.probes.readiness.successThreshold }}
             failureThreshold: {{ coalesce $specReadiness.failureThreshold $moduleReadiness.failureThreshold $.Values.global.probes.readiness.failureThreshold }}
+          {{- end }}
+          {{- if eq (include "conduit-helm.probeEnabled" (dict "overrides" (list $specLiveness $moduleLiveness $.Values.global.probes.liveness))) "true" }}
           livenessProbe:
             grpc:
               port: {{ coalesce $spec.containerPort $moduleSettings.containerPort $.Values.global.config.grpc_port }}
@@ -97,6 +104,11 @@ spec:
             timeoutSeconds: {{ coalesce $specLiveness.timeoutSeconds $moduleLiveness.timeoutSeconds $.Values.global.probes.liveness.timeoutSeconds }}
             successThreshold: {{ coalesce $specLiveness.successThreshold $moduleLiveness.successThreshold $.Values.global.probes.liveness.successThreshold }}
             failureThreshold: {{ coalesce $specLiveness.failureThreshold $moduleLiveness.failureThreshold $.Values.global.probes.liveness.failureThreshold }}
+          {{- end }}
+          {{- with include "conduit-helm.startupProbe" (dict "probe" (include "conduit-helm.mergeStartupProbe" (dict "module" $moduleSettings.startupProbe "spec" $spec.startupProbe) | fromYaml) "handler" (dict "grpc" (dict "port" (coalesce $spec.containerPort $moduleSettings.containerPort $.Values.global.config.grpc_port)))) }}
+          startupProbe:
+            {{- . | nindent 12 }}
+          {{- end }}
           envFrom:
             - configMapRef:
                 name: conduit-cm

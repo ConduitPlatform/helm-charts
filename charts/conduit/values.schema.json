@@ -29,6 +29,133 @@
             "GRPC_KEY": { "type": ["string", "null"] },
             "grpc_enable": { "type": "boolean" }
           }
+        },
+        "priorityClassName": { "type": "string" },
+        "probes": {
+          "type": "object",
+          "additionalProperties": true,
+          "properties": {
+            "readiness": {
+              "type": "object",
+              "additionalProperties": true,
+              "properties": { "enabled": { "type": "boolean" } }
+            },
+            "liveness": {
+              "type": "object",
+              "additionalProperties": true,
+              "properties": { "enabled": { "type": "boolean" } }
+            }
+          }
+        }
+      }
+    },
+    "module-settings": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "priorityClassName": { "type": "string" },
+        "strategy": { "type": "object", "additionalProperties": true },
+        "startupProbe": { "type": "object", "additionalProperties": true },
+        "readinessProbe": {
+          "type": "object",
+          "additionalProperties": true,
+          "properties": { "enabled": { "type": "boolean" } }
+        },
+        "livenessProbe": {
+          "type": "object",
+          "additionalProperties": true,
+          "properties": { "enabled": { "type": "boolean" } }
+        }
+      }
+    },
+    "admin": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "priorityClassName": { "type": "string" },
+        "strategy": { "type": "object", "additionalProperties": true },
+        "startupProbe": { "type": "object", "additionalProperties": true },
+        "readinessProbe": {
+          "type": "object",
+          "additionalProperties": true,
+          "properties": { "enabled": { "type": "boolean" } }
+        },
+        "livenessProbe": {
+          "type": "object",
+          "additionalProperties": true,
+          "properties": { "enabled": { "type": "boolean" } }
+        }
+      }
+    },
+    "core": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "priorityClassName": { "type": "string" },
+        "strategy": { "type": "object", "additionalProperties": true },
+        "startupProbe": { "type": "object", "additionalProperties": true },
+        "readinessProbe": {
+          "type": "object",
+          "additionalProperties": true,
+          "properties": { "enabled": { "type": "boolean" } }
+        },
+        "livenessProbe": {
+          "type": "object",
+          "additionalProperties": true,
+          "properties": { "enabled": { "type": "boolean" } }
+        },
+        "ingress": {
+          "type": "object",
+          "additionalProperties": true,
+          "properties": { "scheme": { "type": "string", "enum": ["", "http", "https"] } }
+        },
+        "waitForRedis": {
+          "type": "object",
+          "additionalProperties": true,
+          "properties": { "resources": { "type": "object", "additionalProperties": true } }
+        }
+      }
+    },
+    "router": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "priorityClassName": { "type": "string" },
+        "strategy": { "type": "object", "additionalProperties": true },
+        "startupProbe": { "type": "object", "additionalProperties": true },
+        "readinessProbe": {
+          "type": "object",
+          "additionalProperties": true,
+          "properties": { "enabled": { "type": "boolean" } }
+        },
+        "livenessProbe": {
+          "type": "object",
+          "additionalProperties": true,
+          "properties": { "enabled": { "type": "boolean" } }
+        },
+        "ingress": {
+          "type": "object",
+          "additionalProperties": true,
+          "properties": { "scheme": { "type": "string", "enum": ["", "http", "https"] } }
+        }
+      }
+    },
+    "database": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "priorityClassName": { "type": "string" },
+        "strategy": { "type": "object", "additionalProperties": true },
+        "startupProbe": { "type": "object", "additionalProperties": true },
+        "readinessProbe": {
+          "type": "object",
+          "additionalProperties": true,
+          "properties": { "enabled": { "type": "boolean" } }
+        },
+        "livenessProbe": {
+          "type": "object",
+          "additionalProperties": true,
+          "properties": { "enabled": { "type": "boolean" } }
         }
       }
     },
@@ -54,7 +181,10 @@
           "properties": {
             "type": { "type": "string" }
           }
-        }
+        },
+        "resources": { "type": "object", "additionalProperties": true },
+        "startupProbe": { "type": "object", "additionalProperties": true },
+        "priorityClassName": { "type": "string" }
       }
     },
     "mongodb": {
@@ -62,6 +192,10 @@
       "additionalProperties": true,
       "properties": {
         "enabled": { "type": "boolean" },
+        "priorityClassName": { "type": "string" },
+        "strategy": { "type": "object", "additionalProperties": true },
+        "startupProbe": { "type": "object", "additionalProperties": true },
+        "resources": { "type": "object", "additionalProperties": true },
         "persistence": {
           "type": "object",
           "additionalProperties": true,
@@ -71,6 +205,15 @@
             "size": { "type": "string" }
           }
         }
+      }
+    },
+    "externalDatabase": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "type": { "type": "string" },
+        "url": { "type": ["string", "number"] },
+        "existingSecret": { "type": "string" }
       }
     },
     "externalRedis": {

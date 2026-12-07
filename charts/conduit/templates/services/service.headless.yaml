@@ -1,8 +1,8 @@
 {{ $moduleSettings := index .Values "module-settings" }}
 {{- range $module, $spec := .Values.install -}}
-{{- $specService := $spec.service -}}
-{{- $specMetrics := $spec.metrics -}}
-{{- $specMetricsService := $spec.metrics.service -}}
+{{- $specService := default (dict) $spec.service -}}
+{{- $specMetrics := default (dict) $spec.metrics -}}
+{{- $specMetricsService := default (dict) $specMetrics.service -}}
 {{- $appName := include "conduit-helm.resourceName" (dict "prefix" (include "conduit-helm.fullname" $) "suffix" $module) }}
 {{- $headlessName := include "conduit-helm.resourceName" (dict "prefix" (include "conduit-helm.fullname" $) "suffix" (printf "%s-headless" $module)) }}
 {{- if $spec.enabled }}
@@ -43,7 +43,7 @@ spec:
       port: {{ coalesce $specService.grpc_port $spec.containerPort $moduleSettings.containerPort $.Values.global.config.grpc_port }}
       name: tcp
       targetPort: {{ coalesce $specService.grpc_port $spec.containerPort $moduleSettings.containerPort $.Values.global.config.grpc_port }}
-{{- if $spec.metrics.enabled }}
+{{- if $specMetrics.enabled }}
     - port: {{ default $moduleSettings.metrics.service.port $specMetricsService.port }}
       name: {{ default $moduleSettings.metrics.service.name $specMetricsService.name }}
       targetPort: {{ default $moduleSettings.metrics.service.targetPort $specMetricsService.targetPort }}

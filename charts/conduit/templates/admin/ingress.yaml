@@ -33,7 +33,7 @@ spec:
               servicePort: {{ .Values.admin.service.http_port }}
               {{- end }}
           {{ if $extraPaths }}
-          {{ toYaml $extraPaths | indent 10 }}
+          {{- toYaml $extraPaths | nindent 10 }}
           {{- end }}
   {{- if .Values.admin.ingress.tls }}
   tls:
