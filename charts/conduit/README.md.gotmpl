@@ -134,24 +134,21 @@ global:
 
 - `startupProbe`: available on `admin`, `core`, `database`, `router`, `redis`, `module-settings` and `install.<module>` (`install.<module>` is merged over `module-settings`; if the module defines a handler, the `module-settings` handler is dropped). `enabled: false` omits the probe (also lets an install module opt out of `module-settings.startupProbe`). It is rendered as given; when it has no handler the component's default one is added (gRPC on the container port, `httpGet /` on 8080 for admin, TCP on the redis port). Unset by default, so nothing is rendered. `enabled: true` alone does not create a probe; at least one probe field must be set.
 - `readinessProbe.enabled` / `livenessProbe.enabled`: set to `false` to omit that probe. For `admin`, `core`, `database` and `router`: component > `global.probes.readiness` / `global.probes.liveness` > enabled. For `install.<module>`: `install.<module>` > `module-settings` > `global.probes` > enabled.
-- `strategy`: any Deployment `strategy` map on `admin`, `core`, `database`, `router`, `redis`, `module-settings` and `install.<module>` (a non-empty `install.<module>.strategy` replaces `module-settings.strategy`, no deep merge); nothing is rendered when empty (`redis.strategy` defaults to `type: Recreate`).
+- `strategy`: any Deployment `strategy` map on `admin`, `core`, `database`, `router`, `redis`, `module-settings` and `install.<module>` (a non-empty `install.<module>.strategy` replaces `module-settings.strategy`, no deep merge); nothing is rendered when empty (`redis.strategy` defaults to `type: Recreate`, which is required while Redis persistence uses a ReadWriteOnce volume). `mongodb.strategy` is also available and empty by default, which keeps the Kubernetes default.
 - `priorityClassName`: on `global`, `module-settings` and every component. For `admin`, `core`, `database`, `router`, `redis` and `mongodb`: component > `global`. For `install.<module>`: `install.<module>` > `module-settings` > `global`. `module-settings` applies only to `install.*` modules.
-- `redis.resources` and `core.waitForRedis.resources` set container resources for Redis and the wait-for-redis init container.
+- `redis.resources`, `mongodb.resources` and `core.waitForRedis.resources` set container resources for Redis, MongoDB and the wait-for-redis init container. `mongodb.startupProbe` works like the Redis one (default handler: TCP on the MongoDB port).
 - `install.<module>.metrics` and `install.<module>.service` are optional for user-defined modules.
 
 ## Ingress TLS
 
-`<component>.ingress.tls` (`router`, `core`, `admin`) renders `spec.tls`. For `core` and `router`, a non-empty `tls` also makes the generated default host URLs use `https://` (`__DEFAULT_HOST_URL` of core and router, and `CONDUIT_API` for the admin UI, which follows `core.ingress.tls`); `admin.ingress.tls` only affects the admin Ingress. Set `<component>.ingress.renderTls: false` to omit `spec.tls` from the Ingress while keeping that `https://` scheme, for example when TLS is terminated with the ingress controller's default certificate:
+`<component>.ingress.tls` (`router`, `core`, `admin`) renders `spec.tls` from the list as given. The scheme of the generated public URLs (`__DEFAULT_HOST_URL` of core and router, and `CONDUIT_API` for the admin UI, which follows `core.ingress`) is `https` when the corresponding `tls` is non-empty and `http` otherwise. Set `core.ingress.scheme` / `router.ingress.scheme` to `https` (or `http`) to override that, for example when TLS terminates in front of the Ingress (a load balancer, the ingress controller's default certificate, a service mesh) and no `spec.tls` block is wanted. `admin.ingress.tls` only affects the admin Ingress.
 
 ```yaml
 router:
   ingress:
     enabled: true
     hostName: api.example.com
-    renderTls: false
-    tls:
-      - hosts:
-          - api.example.com
+    scheme: https
 ```
 
 ## Label stability
@@ -174,7 +171,7 @@ This CRD is also provided by default if you choose to deploy the Loki chart depe
 
 Keys are created in `<fullname>-secret`. With the default `nameOverride: conduit` and a typical `helm install conduit`, that is still `conduit-secret`. On upgrade the chart looks up the scoped name, then legacy `conduit-secret`, so MASTER_KEY/GRPC_KEY are reused for any release name as long as `nameOverride` stays `conduit` (or `existingSecret` is set). Changing `nameOverride` or `fullnameOverride` changes the new Secret name — the one footgun; lookup still copies keys from `conduit-secret` if that Secret exists. `helm.sh/resource-policy: keep`.
 
-The database module reads `DB_CONN_URI` and `DB_TYPE` from `conduit-database-secret`. Set `externalDatabase.existingSecret` to use your own Secret instead; the chart then does not render `conduit-database-secret`. Like `global.secret.existingSecret`, the Secret must already exist in the release namespace. It must contain `DB_CONN_URI` and `DB_TYPE` (`mongodb` or `postgres`). The decoded `DB_CONN_URI` value must be the plain connection URI (use `stringData`, or base64-encode it once under `data`), unlike `externalDatabase.url`, which is given base64-encoded. Do not point `externalDatabase.existingSecret` at the name `conduit-database-secret` while that Secret is still owned by the Helm release (a previous install without it): the upgrade would delete it.
+The database module reads `DB_CONN_URI` and `DB_TYPE` from `conduit-database-secret`. Set `externalDatabase.existingSecret` to use your own Secret instead; the chart then does not render `conduit-database-secret`. Like `global.secret.existingSecret`, the Secret must already exist in the release namespace. It must contain `DB_CONN_URI` and `DB_TYPE` (`mongodb` or `postgres`); `DB_TYPE` may be omitted if `externalDatabase.type` is set, in which case it is passed to the database container as an environment variable (which takes precedence over the Secret). The database container imports every key of the Secret via `envFrom`. Set `mongodb.enabled: false` when using an external database. The decoded `DB_CONN_URI` value must be the plain connection URI (use `stringData`, or base64-encode it once under `data`), unlike `externalDatabase.url`, which is given base64-encoded. Do not point `externalDatabase.existingSecret` at the name `conduit-database-secret` while that Secret is still owned by the Helm release (a previous install without it): the upgrade would delete it.
 
 ## Values
 
@@ -266,13 +263,12 @@ The database module reads `DB_CONN_URI` and `DB_TYPE` from `conduit-database-sec
 | admin.image.name | string | `"conduit-ui"` | Image name |
 | admin.image.repository | string | `""` | Intended images are from Dockerhub registry. Reminder: use tag latest for them. |
 | admin.image.tag | string | `"latest"` | Tag to use for the Admin Panel image |
-| admin.ingress | object | `{"annotations":null,"enabled":false,"extraPaths":[],"hostName":"","renderTls":true,"tls":[]}` | Enable an ingress resource for the Admin Panel |
+| admin.ingress | object | `{"annotations":null,"enabled":false,"extraPaths":[],"hostName":"","tls":[]}` | Enable an ingress resource for the Admin Panel |
 | admin.ingress.annotations | string | `nil` | Additional ingress annotations |
 | admin.ingress.extraPaths | list | `[]` | Additional ingress paths |
 | admin.ingress.hostName | string | `""` | Hostnames must be provided if Ingress is enabled. |
 | admin.ingress.ingressClassName | string | `""` | Defines which ingress controller will implement the resource |
-| admin.ingress.renderTls | bool | `true` | Render `spec.tls` on the Ingress. Set to false to omit it, e.g. when TLS is terminated with the ingress controller's default certificate. |
-| admin.ingress.tls | list | `[]` | Ingress TLS configuration (rendered as `spec.tls` unless `renderTls` is false). |
+| admin.ingress.tls | list | `[]` | Ingress TLS configuration (rendered as `spec.tls`). |
 | admin.initContainers | list | `[]` | Init containers to add to the admin pod |
 | admin.livenessProbe | object | `{}` | Liveness probe overrides (initialDelaySeconds, periodSeconds, ...). Set `enabled: false` to omit the probe. |
 | admin.name | string | `"admin"` | Admin Panel name |
@@ -310,13 +306,13 @@ The database module reads `DB_CONN_URI` and `DB_TYPE` from `conduit-database-sec
 | core.image.name | string | `"conduit"` | Image name |
 | core.image.repository | string | `""` | Intended images are from Dockerhub registry. Reminder: use tag latest for them. |
 | core.image.tag | string | `""` (defaults to global.image.tag) | Tag to use for the Core image |
-| core.ingress | object | `{"annotations":null,"enabled":false,"extraPaths":[],"hostName":"","renderTls":true,"tls":[]}` | Enable an ingress resource for the Core |
+| core.ingress | object | `{"annotations":null,"enabled":false,"extraPaths":[],"hostName":"","scheme":"","tls":[]}` | Enable an ingress resource for the Core |
 | core.ingress.annotations | string | `nil` | Additional ingress annotations |
 | core.ingress.extraPaths | list | `[]` | Additional ingress paths |
 | core.ingress.hostName | string | `""` | Hostnames must be provided if Ingress is enabled. |
 | core.ingress.ingressClassName | string | `""` | Defines which ingress controller will implement the resource |
-| core.ingress.renderTls | bool | `true` | Render `spec.tls` on the Ingress. Set to false to keep the `https://` scheme derived from `tls` while leaving TLS termination to the ingress controller (e.g. its default certificate). |
-| core.ingress.tls | list | `[]` | Ingress TLS configuration. A non-empty value also makes the generated default host URLs use `https://`. |
+| core.ingress.scheme | string | `""` | Scheme (`http` or `https`) of the public URLs generated from this ingress. Empty means `https` if `tls` is non-empty, otherwise `http`. Set `https` when TLS terminates in front of the Ingress (load balancer, the ingress controller's default certificate, a service mesh) and no `spec.tls` block is wanted. |
+| core.ingress.tls | list | `[]` | Ingress TLS configuration (rendered as `spec.tls`). |
 | core.initContainers | list | `[]` | Init containers to add to the core pod |
 | core.livenessProbe | object | `{}` | Liveness probe overrides (initialDelaySeconds, periodSeconds, ...). Set `enabled: false` to omit the probe. |
 | core.metrics.enabled | bool | `true` | Deploy metrics service |
@@ -418,13 +414,13 @@ The database module reads `DB_CONN_URI` and `DB_TYPE` from `conduit-database-sec
 | router.image.name | string | `"router"` | Image name |
 | router.image.repository | string | `""` | Intended images are from Dockerhub registry. Reminder: use tag latest for them. |
 | router.image.tag | string | `""` (defaults to global.image.tag) | Tag to use for the Router image |
-| router.ingress | object | `{"annotations":null,"enabled":false,"extraPaths":[],"hostName":"","renderTls":true,"tls":[]}` | Enable an ingress resource for the Router |
+| router.ingress | object | `{"annotations":null,"enabled":false,"extraPaths":[],"hostName":"","scheme":"","tls":[]}` | Enable an ingress resource for the Router |
 | router.ingress.annotations | string | `nil` | Additional ingress annotations |
 | router.ingress.extraPaths | list | `[]` | Additional ingress paths |
 | router.ingress.hostName | string | `""` | Hostnames must be provided if Ingress is enabled. |
 | router.ingress.ingressClassName | string | `""` | Defines which ingress controller will implement the resource |
-| router.ingress.renderTls | bool | `true` | Render `spec.tls` on the Ingress. Set to false to keep the `https://` scheme derived from `tls` while leaving TLS termination to the ingress controller (e.g. its default certificate). |
-| router.ingress.tls | list | `[]` | Ingress TLS configuration. A non-empty value also makes the generated default host URLs use `https://`. |
+| router.ingress.scheme | string | `""` | Scheme (`http` or `https`) of the public URLs generated from this ingress. Empty means `https` if `tls` is non-empty, otherwise `http`. Set `https` when TLS terminates in front of the Ingress (load balancer, the ingress controller's default certificate, a service mesh) and no `spec.tls` block is wanted. |
+| router.ingress.tls | list | `[]` | Ingress TLS configuration (rendered as `spec.tls`). |
 | router.initContainers | list | `[]` | Init containers to add to the router pod |
 | router.livenessProbe | object | `{}` | Liveness probe overrides (initialDelaySeconds, periodSeconds, ...). Set `enabled: false` to omit the probe. |
 | router.metrics.enabled | bool | `true` | Deploy metrics service |
@@ -485,7 +481,7 @@ The database module reads `DB_CONN_URI` and `DB_TYPE` from `conduit-database-sec
 | redis.service.annotations | object | `{}` | Storage service annotations |
 | redis.service.labels | object | `{}` | Storage service labels |
 | redis.startupProbe | object | `{}` | Startup probe, rendered as given when non-empty. If it defines no handler (grpc/httpGet/tcpSocket/exec) a tcpSocket probe on the redis port is used. |
-| redis.strategy | object | `{"type":"Recreate"}` | Deployment strategy, rendered as given (any Deployment `strategy` map, e.g. `{type: RollingUpdate, rollingUpdate: {maxSurge: 1}}`) |
+| redis.strategy | object | `{"type":"Recreate"}` | Deployment strategy, rendered as given when non-empty. `Recreate` (the default) is required while persistence uses a ReadWriteOnce volume, otherwise a rolling update can fail with a multi-attach error. |
 | redis.tolerations | list | `[]` | Tolerations (overrides global.tolerations when set) |
 | redis.volumeMounts | list | `[]` | Additional volumeMounts to the redis main container |
 | redis.volumes | list | `[]` | Additional volumes to the redis pod |
@@ -519,9 +515,12 @@ The database module reads `DB_CONN_URI` and `DB_TYPE` from `conduit-database-sec
 | mongodb.port | int | `27017` | Configure for the container port |
 | mongodb.priorityClassName | string | `""` | Name of an existing PriorityClass for the pods (overrides global.priorityClassName when set) |
 | mongodb.replicas | int | `1` | Number of Mongo pods to run |
+| mongodb.resources | object | `{}` | MongoDB container resource requests/limits |
 | mongodb.service | object | `{"annotations":{},"labels":{}}` | Mongo service configuration |
 | mongodb.service.annotations | object | `{}` | Mongo service annotations |
 | mongodb.service.labels | object | `{}` | Mongo service labels |
+| mongodb.startupProbe | object | `{}` | Startup probe, rendered as given when non-empty. If it defines no handler (grpc/httpGet/tcpSocket/exec) a tcpSocket probe on the mongodb port is used. |
+| mongodb.strategy | object | `{}` | Deployment strategy, rendered as given when non-empty (empty keeps the Kubernetes default). With persistence on a ReadWriteOnce volume, `{type: Recreate}` avoids multi-attach failures during rollouts. |
 | mongodb.tolerations | list | `[]` | Tolerations (overrides global.tolerations when set) |
 | mongodb.volumeMounts | list | `[]` | Additional volumeMounts to the mongodb main container |
 | mongodb.volumes | list | `[]` | Additional volumes to the mongodb pod |
@@ -530,7 +529,7 @@ The database module reads `DB_CONN_URI` and `DB_TYPE` from `conduit-database-sec
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
 | externalDatabase | object | `{"existingSecret":"","type":"","url":""}` | External Database section |
-| externalDatabase.existingSecret | string | `""` | Use this Secret instead of the chart-managed `conduit-database-secret` (which is then not rendered). It must contain the keys `DB_CONN_URI` and `DB_TYPE` (`mongodb` or `postgres`). The decoded `DB_CONN_URI` value must be the plain connection URI (use `stringData`, or base64-encode it once under `data`), unlike `externalDatabase.url`, which is given base64-encoded. When set, `externalDatabase.url` and `externalDatabase.type` are ignored. Do not point this at the name `conduit-database-secret` while that Secret is still owned by the Helm release; the upgrade would delete it. |
+| externalDatabase.existingSecret | string | `""` | Use this Secret instead of the chart-managed `conduit-database-secret` (which is then not rendered). It must contain the key `DB_CONN_URI` and, unless `externalDatabase.type` is set, `DB_TYPE` (`mongodb` or `postgres`). The decoded `DB_CONN_URI` value must be the plain connection URI (use `stringData`, or base64-encode it once under `data`), unlike `externalDatabase.url`, which is given base64-encoded. When set, `externalDatabase.url` is ignored, and a non-empty `externalDatabase.type` is passed to the database container as the `DB_TYPE` environment variable (taking precedence over the Secret). The database container imports every key of this Secret via `envFrom`. Set `mongodb.enabled: false` when using an external database. Do not point this at the name `conduit-database-secret` while that Secret is still owned by the Helm release; the upgrade would delete it. |
 | externalDatabase.type | string | `""` | Database type. Can be 'mongodb' or 'postgres'. |
 | externalDatabase.url | string | `""` | URL for external Mongo or Postgres DB. Must be given in b64 format. |
 

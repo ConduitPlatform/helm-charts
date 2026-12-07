@@ -994,7 +994,7 @@ redis:
     fsGroup: 999
     fsGroupChangePolicy: OnRootMismatch
 
-  # -- Deployment strategy, rendered as given (any Deployment `strategy` map, e.g. `{type: RollingUpdate, rollingUpdate: {maxSurge: 1}}`)
+  # -- Deployment strategy, rendered as given when non-empty. `Recreate` (the default) is required while persistence uses a ReadWriteOnce volume, otherwise a rolling update can fail with a multi-attach error.
   strategy:
     type: Recreate
 
