@@ -212,7 +212,7 @@
       "additionalProperties": true,
       "properties": {
         "type": { "type": "string" },
-        "url": { "type": "string" },
+        "url": { "type": ["string", "number"] },
         "existingSecret": { "type": "string" }
       }
     },
