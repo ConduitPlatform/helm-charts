@@ -47,7 +47,7 @@ spec:
               servicePort: {{ .Values.core.service.tcp_port }}
               {{- end }}
           {{ if $extraPaths }}
-          {{ toYaml $extraPaths | indent 10 }}
+          {{- toYaml $extraPaths | nindent 10 }}
           {{- end }}
   {{- if eq (include "conduit-helm.ingress.renderTls" .Values.core.ingress) "true" }}
   tls:
