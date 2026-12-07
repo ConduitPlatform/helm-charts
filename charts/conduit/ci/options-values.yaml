@@ -1,0 +1,106 @@
+# Exercises the optional settings: priority classes, probes, strategies,
+# resources, ingress scheme and bundled Redis / MongoDB tuning.
+global:
+  priorityClassName: workload-default
+  probes:
+    liveness:
+      enabled: false
+    readiness:
+      enabled: true
+module-settings:
+  priorityClassName: modules
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  startupProbe:
+    failureThreshold: 30
+    periodSeconds: 5
+install:
+  storage:
+    enabled: true
+    strategy:
+      type: Recreate
+    startupProbe:
+      enabled: false
+  chat:
+    enabled: true
+    readinessProbe:
+      enabled: false
+    livenessProbe:
+      enabled: true
+admin:
+  priorityClassName: admin-priority
+  strategy:
+    type: Recreate
+  startupProbe:
+    failureThreshold: 10
+  readinessProbe:
+    enabled: false
+  ingress:
+    enabled: true
+    hostName: admin.example.com
+    tls:
+      - hosts:
+          - admin.example.com
+        secretName: admin-tls
+core:
+  startupProbe:
+    failureThreshold: 10
+    periodSeconds: 5
+  livenessProbe:
+    enabled: true
+  waitForRedis:
+    resources:
+      requests:
+        cpu: 10m
+        memory: 16Mi
+  ingress:
+    enabled: true
+    hostName: api.example.com
+    scheme: https
+    tls: []
+router:
+  priorityClassName: router-priority
+  ingress:
+    enabled: true
+    hostName: router.example.com
+    scheme: https
+    extraPaths:
+      - path: /extra
+        pathType: Prefix
+        backend:
+          service:
+            name: extra-backend
+            port:
+              number: 8080
+database:
+  startupProbe:
+    tcpSocket:
+      port: 5000
+redis:
+  priorityClassName: redis-priority
+  strategy:
+    type: Recreate
+  startupProbe:
+    failureThreshold: 20
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      memory: 256Mi
+mongodb:
+  priorityClassName: mongodb-priority
+  strategy:
+    type: Recreate
+  startupProbe:
+    failureThreshold: 30
+    periodSeconds: 5
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      memory: 1Gi
