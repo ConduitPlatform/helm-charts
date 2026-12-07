@@ -74,10 +74,8 @@ Usage: include "conduit-helm.resourceName" (dict "prefix" $prefix "suffix" $suff
 Create Conduit core default host.
 */}}
 {{- define "conduit-helm.core.default_host" -}}
-{{- if and .Values.core.ingress.enabled .Values.core.ingress.hostName (not .Values.core.ingress.tls) }}
-{{- printf "http://%s" .Values.core.ingress.hostName -}}
-{{- else if and .Values.core.ingress.enabled .Values.core.ingress.hostName .Values.core.ingress.tls -}}
-{{- printf "https://%s" .Values.core.ingress.hostName -}}
+{{- if and .Values.core.ingress.enabled .Values.core.ingress.hostName -}}
+{{- printf "%s://%s" (include "conduit-helm.ingress.scheme" .Values.core.ingress) .Values.core.ingress.hostName -}}
 {{- else -}}
 {{- printf "%s" .Values.core.hostName -}}
 {{- end -}}
@@ -87,10 +85,8 @@ Create Conduit core default host.
 Create Conduit router default host.
 */}}
 {{- define "conduit-helm.router.default_host" -}}
-{{- if and .Values.router.ingress.enabled .Values.router.ingress.hostName (not .Values.router.ingress.tls) }}
-{{- printf "http://%s" .Values.router.ingress.hostName -}}
-{{- else if and .Values.router.ingress.enabled .Values.router.ingress.hostName .Values.router.ingress.tls -}}
-{{- printf "https://%s" .Values.router.ingress.hostName -}}
+{{- if and .Values.router.ingress.enabled .Values.router.ingress.hostName -}}
+{{- printf "%s://%s" (include "conduit-helm.ingress.scheme" .Values.router.ingress) .Values.router.ingress.hostName -}}
 {{- else -}}
 {{- printf "%s" .Values.router.hostName -}}
 {{- end -}}
@@ -100,10 +96,8 @@ Create Conduit router default host.
 Create Conduit API URL which is used by the admin module.
 */}}
 {{- define "conduit-helm.conduit.api" -}}
-{{- if and .Values.core.ingress.enabled (not .Values.core.ingress.tls) }}
-{{- printf "http://%s" .Values.core.ingress.hostName -}}
-{{- else if and .Values.core.ingress.enabled .Values.core.ingress.tls -}}
-{{- printf "https://%s" .Values.core.ingress.hostName  -}}
+{{- if .Values.core.ingress.enabled -}}
+{{- printf "%s://%s" (include "conduit-helm.ingress.scheme" .Values.core.ingress) .Values.core.ingress.hostName -}}
 {{- end -}}
 {{- end -}}
 
@@ -475,9 +469,9 @@ result never holds two handlers; other fields are inherited.
 {{- end -}}
 
 {{/*
-Whether spec.tls is rendered on an Ingress (<component>.ingress.renderTls, default true).
-The `tls` value still decides the https:// scheme of the default-host helpers.
+URL scheme of the public URLs generated from an Ingress (<component>.ingress.scheme).
+Empty means https when `tls` is non-empty and http otherwise.
 */}}
-{{- define "conduit-helm.ingress.renderTls" -}}
-{{- if and .tls (ne (toString .renderTls) "false") -}}true{{- end -}}
+{{- define "conduit-helm.ingress.scheme" -}}
+{{- .scheme | default (ternary "https" "http" (not (empty .tls))) -}}
 {{- end -}}

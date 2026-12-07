@@ -436,13 +436,11 @@ admin:
     #       port:
     #         name: use-annotation
 
-    # -- Ingress TLS configuration (rendered as `spec.tls` unless `renderTls` is false).
+    # -- Ingress TLS configuration (rendered as `spec.tls`).
     tls: []
     # - hosts:
     #     - conduit-helm-admin.dev.quintessential.gr
     #   secretName: conduit-helm-admin-tls
-    # -- Render `spec.tls` on the Ingress. Set to false to omit it, e.g. when TLS is terminated with the ingress controller's default certificate.
-    renderTls: true
 
 # -- Core module
 core:
@@ -623,14 +621,15 @@ core:
     #       port:
     #         name: use-annotation
 
-    # -- Ingress TLS configuration. A non-empty value also makes the generated default host URLs use `https://`.
+    # -- Ingress TLS configuration (rendered as `spec.tls`).
     tls: []
     # - hosts:
     #     - conduit-helm-admin-api.dev.quintessential.gr
     #   secretName: conduit-helm-admin-api-tls
-    # -- Render `spec.tls` on the Ingress. Set to false to keep the `https://` scheme derived from `tls` while leaving TLS
-    # termination to the ingress controller (e.g. its default certificate).
-    renderTls: true
+    # -- Scheme (`http` or `https`) of the public URLs generated from this ingress. Empty means `https` if `tls` is
+    # non-empty, otherwise `http`. Set `https` when TLS terminates in front of the Ingress (load balancer, the ingress
+    # controller's default certificate, a service mesh) and no `spec.tls` block is wanted.
+    scheme: ""
 
   # -- Alternative option for the host URL if ingress host is not defined.
   hostName: ""
@@ -932,14 +931,15 @@ router:
     #       port:
     #         name: use-annotation
 
-    # -- Ingress TLS configuration. A non-empty value also makes the generated default host URLs use `https://`.
+    # -- Ingress TLS configuration (rendered as `spec.tls`).
     tls: []
     # - hosts:
     #     - conduit-helm-core.dev.quintessential.gr
     #   secretName: conduit-helm-core-tls
-    # -- Render `spec.tls` on the Ingress. Set to false to keep the `https://` scheme derived from `tls` while leaving TLS
-    # termination to the ingress controller (e.g. its default certificate).
-    renderTls: true
+    # -- Scheme (`http` or `https`) of the public URLs generated from this ingress. Empty means `https` if `tls` is
+    # non-empty, otherwise `http`. Set `https` when TLS terminates in front of the Ingress (load balancer, the ingress
+    # controller's default certificate, a service mesh) and no `spec.tls` block is wanted.
+    scheme: ""
 
   # -- Alternative option for the host URL if ingress host is not defined.
   hostName: ""

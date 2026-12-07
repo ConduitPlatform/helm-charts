@@ -84,11 +84,6 @@
           "type": "object",
           "additionalProperties": true,
           "properties": { "enabled": { "type": "boolean" } }
-        },
-        "ingress": {
-          "type": "object",
-          "additionalProperties": true,
-          "properties": { "renderTls": { "type": "boolean" } }
         }
       }
     },
@@ -112,7 +107,7 @@
         "ingress": {
           "type": "object",
           "additionalProperties": true,
-          "properties": { "renderTls": { "type": "boolean" } }
+          "properties": { "scheme": { "type": "string", "enum": ["", "http", "https"] } }
         },
         "waitForRedis": {
           "type": "object",
@@ -141,7 +136,7 @@
         "ingress": {
           "type": "object",
           "additionalProperties": true,
-          "properties": { "renderTls": { "type": "boolean" } }
+          "properties": { "scheme": { "type": "string", "enum": ["", "http", "https"] } }
         }
       }
     },

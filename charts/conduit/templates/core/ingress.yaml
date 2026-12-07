@@ -49,7 +49,7 @@ spec:
           {{ if $extraPaths }}
           {{- toYaml $extraPaths | nindent 10 }}
           {{- end }}
-  {{- if eq (include "conduit-helm.ingress.renderTls" .Values.core.ingress) "true" }}
+  {{- if .Values.core.ingress.tls }}
   tls:
     {{- toYaml .Values.core.ingress.tls | nindent 4 }}
   {{- end }}
