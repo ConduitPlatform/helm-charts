@@ -103,6 +103,10 @@ spec:
             {{- end }}
             - name: GRPC_PORT
               value: {{ default .Values.global.config.grpc_port .Values.database.containerPort | quote }}
+            {{- if and .Values.externalDatabase.existingSecret .Values.externalDatabase.type }}
+            - name: DB_TYPE
+              value: {{ .Values.externalDatabase.type | quote }}
+            {{- end }}
             {{- with .Values.database.env }}
               {{- toYaml . | nindent 12 }}
             {{- end }}

@@ -1172,9 +1172,11 @@ externalDatabase:
   #
   url: ""
   # -- Use this Secret instead of the chart-managed `conduit-database-secret` (which is then not rendered).
-  # It must contain the keys `DB_CONN_URI` and `DB_TYPE` (`mongodb` or `postgres`). The decoded `DB_CONN_URI` value must be the plain
-  # connection URI (use `stringData`, or base64-encode it once under `data`), unlike `externalDatabase.url`, which is given base64-encoded.
-  # When set, `externalDatabase.url` and `externalDatabase.type` are ignored.
+  # It must contain the key `DB_CONN_URI` and, unless `externalDatabase.type` is set, `DB_TYPE` (`mongodb` or `postgres`).
+  # The decoded `DB_CONN_URI` value must be the plain connection URI (use `stringData`, or base64-encode it once under `data`),
+  # unlike `externalDatabase.url`, which is given base64-encoded. When set, `externalDatabase.url` is ignored, and a non-empty
+  # `externalDatabase.type` is passed to the database container as the `DB_TYPE` environment variable (taking precedence over the Secret).
+  # The database container imports every key of this Secret via `envFrom`. Set `mongodb.enabled: false` when using an external database.
   # WARNING: do not point this at the name `conduit-database-secret` while that Secret is still owned by the Helm release; the upgrade would delete it.
   existingSecret: ""
 
