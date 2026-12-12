@@ -16,7 +16,7 @@ metadata:
     {{- end }}
 spec:
   clusterIP: None
-  publishNotReadyAddresses: true
+  publishNotReadyAddresses: {{ include "conduit-helm.firstBool" (dict "key" "publishNotReadyAddresses" "overrides" (list .Values.core.service) "fallback" .Values.global.headlessService.publishNotReadyAddresses) }}
   selector:
 {{ include "conduit-helm.selectorLabels" . | indent 4 }}
     app: {{ template "conduit-helm.core.fullname" . }}

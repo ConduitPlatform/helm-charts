@@ -3,8 +3,10 @@ Conduit is deployed.
 Admin UI (default login admin / admin):
   kubectl port-forward svc/{{ include "conduit-helm.admin.fullname" . }} 8000:{{ .Values.admin.service.http_port }}
 
-Redis: set redis.enabled or externalRedis.host (and password / existingSecret as needed).
+Redis: set redis.enabled or externalRedis.host (and password / existingSecret as needed), or externalRedis.config / existingConfigSecret (Sentinel, Cluster) with redis.enabled=false.
 Database: set mongodb.enabled or externalDatabase.url + type (or externalDatabase.existingSecret).
 Loki: loki.setup or externalLoki.url. Prometheus: prometheus.setup or externalPrometheus.url.
 
 install.embeddings.enabled deploys the embeddings workload only. Requires global.secret.grpc_enable.
+
+The default probes query the gRPC health names liveness/readiness: images that predate them need global.probes.{readiness,liveness,startup}.grpcService="" and global.headlessService.publishNotReadyAddresses=true.

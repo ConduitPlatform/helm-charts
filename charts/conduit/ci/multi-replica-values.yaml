@@ -1,0 +1,50 @@
+# Multi-replica deployment and the service discovery / graceful termination options.
+global:
+  headlessService:
+    publishNotReadyAddresses: false
+  terminationGracePeriodSeconds: 40
+module-settings:
+  replicas: 2
+  env:
+    - name: GRPC_MAX_CONNECTION_AGE_MS
+      value: "120000"
+core:
+  replicas: 2
+  terminationGracePeriodSeconds: 45
+  service:
+    publishNotReadyAddresses: true
+database:
+  replicas: 2
+router:
+  replicas: 2
+  containerPort: 5001
+  service:
+    grpc_port: 5000
+  # Kubernetes >= 1.30: native preStop sleep action
+  preStop:
+    type: sleep
+    sleepSeconds: 8
+install:
+  authentication:
+    enabled: true
+    containerPort: 5002
+    service:
+      tcp_port: 5000
+      publishNotReadyAddresses: true
+    startupProbe:
+      failureThreshold: 120
+  # An image that predates the `liveness`/`readiness` health names: probe the functional state
+  authorization:
+    enabled: true
+    readinessProbe:
+      grpcService: ""
+    livenessProbe:
+      grpcService: ""
+    startupProbe:
+      grpcService: ""
+  storage:
+    enabled: true
+    startupProbe:
+      enabled: false
+hpa:
+  enabled: true

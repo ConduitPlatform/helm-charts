@@ -427,25 +427,66 @@ Usage: include "conduit-helm.probeEnabled" (dict "overrides" (list $spec.readine
 {{- end -}}
 
 {{/*
-Body of an optional startupProbe (empty when no probe is configured). The probe is passed
-through as given (`enabled` is never rendered; `enabled: false` renders no probe); when it defines no handler (grpc, httpGet, tcpSocket or exec) the
-component's default handler (the one its readiness/liveness probes use) is added.
+gRPC probe handler (`grpc:` block, to be piped through nindent). The health service name is taken from the first
+override map that holds a string `grpcService` (an empty string is a valid value: it renders no `service` field,
+i.e. the pre-0.3.0 behaviour for images that do not answer the `liveness`/`readiness` names).
+Usage: include "conduit-helm.grpcProbe" (dict "port" 5000 "overrides" (list $spec.readinessProbe $moduleSettings.readinessProbe $.Values.global.probes.readiness))
+*/}}
+{{- define "conduit-helm.grpcProbe" -}}
+{{- $service := "" -}}
+{{- $found := false -}}
+{{- range $o := .overrides -}}
+{{- if and (not $found) (kindIs "map" $o) (kindIs "string" $o.grpcService) -}}
+{{- $found = true -}}
+{{- $service = $o.grpcService -}}
+{{- end -}}
+{{- end -}}
+grpc:
+  port: {{ .port }}
+{{- if $service }}
+  service: {{ $service | quote }}
+{{- end }}
+{{- end -}}
+
+{{/*
+Body of a startupProbe (empty when no probe is rendered). The probe is passed through as given (`enabled` and
+`grpcService` are never rendered; `enabled: false` renders no probe); when it defines no handler (grpc, httpGet,
+tcpSocket or exec) the component's default handler (the one its readiness/liveness probes use) is added.
+Optional `defaults` (global.probes.startup): used instead when the given probe is empty, unless `defaults.enabled`
+is false and the probe does not set `enabled: true`. A probe that sets any field is never combined with the
+defaults, so existing user values render exactly as before. `grpcService` (probe, else defaults) is added to a
+default grpc handler as its `service`.
 Usage:
-  {{- with include "conduit-helm.startupProbe" (dict "probe" $probe "handler" (dict "grpc" (dict "port" 5000))) }}
+  {{- with include "conduit-helm.startupProbe" (dict "probe" $probe "defaults" $.Values.global.probes.startup "handler" (dict "grpc" (dict "port" 5000))) }}
   startupProbe:
     {{- . | nindent 4 }}
   {{- end }}
 */}}
 {{- define "conduit-helm.startupProbe" -}}
 {{- $probe := deepCopy (default dict .probe) -}}
+{{- $defaults := default dict .defaults -}}
 {{- $disabled := and (kindIs "bool" $probe.enabled) (not $probe.enabled) -}}
+{{- $forced := and (kindIs "bool" $probe.enabled) $probe.enabled -}}
+{{- $service := "" -}}
+{{- if kindIs "string" $defaults.grpcService -}}{{- $service = $defaults.grpcService -}}{{- end -}}
+{{- if kindIs "string" $probe.grpcService -}}{{- $service = $probe.grpcService -}}{{- end -}}
 {{- $_ := unset $probe "enabled" -}}
+{{- $_ = unset $probe "grpcService" -}}
+{{- if and (not $disabled) (empty $probe) (not (empty $defaults)) -}}
+{{- if or $forced (not (kindIs "bool" $defaults.enabled)) $defaults.enabled -}}
+{{- $probe = omit $defaults "enabled" "grpcService" -}}
+{{- end -}}
+{{- end -}}
 {{- $hasHandler := false -}}
 {{- range $k := list "grpc" "httpGet" "tcpSocket" "exec" -}}
 {{- if hasKey $probe $k -}}{{- $hasHandler = true -}}{{- end -}}
 {{- end -}}
 {{- if and (not $disabled) (not (empty $probe)) -}}
-{{- if not $hasHandler -}}{{- $probe = merge $probe (deepCopy .handler) -}}{{- end -}}
+{{- if not $hasHandler -}}
+{{- $handler := deepCopy (default dict .handler) -}}
+{{- if and $service (hasKey $handler "grpc") -}}{{- $_ = set (index $handler "grpc") "service" $service -}}{{- end -}}
+{{- $probe = merge $probe $handler -}}
+{{- end -}}
 {{- toYaml $probe -}}
 {{- end -}}
 {{- end -}}
@@ -474,4 +515,66 @@ Empty means https when `tls` is non-empty and http otherwise.
 */}}
 {{- define "conduit-helm.ingress.scheme" -}}
 {{- .scheme | default (ternary "https" "http" (not (empty .tls))) -}}
+{{- end -}}
+
+
+{{/*
+First boolean `<key>` found in the override maps (in order), else the fallback; renders "true" or "false".
+Usage: include "conduit-helm.firstBool" (dict "key" "publishNotReadyAddresses" "overrides" (list $spec.service $moduleSettings.service) "fallback" $.Values.global.headlessService.publishNotReadyAddresses)
+*/}}
+{{- define "conduit-helm.firstBool" -}}
+{{- $result := ternary "true" "false" (eq (toString .fallback) "true") -}}
+{{- $found := false -}}
+{{- $key := .key -}}
+{{- range $o := .overrides -}}
+{{- if and (not $found) (kindIs "map" $o) (kindIs "bool" (index $o $key)) -}}
+{{- $found = true -}}
+{{- $result = ternary "true" "false" (index $o $key) -}}
+{{- end -}}
+{{- end -}}
+{{- $result -}}
+{{- end -}}
+
+{{/*
+terminationGracePeriodSeconds: component > module-settings > global.terminationGracePeriodSeconds > 30.
+Usage: include "conduit-helm.terminationGracePeriodSeconds" (dict "root" $ "component" $spec "moduleSettings" $moduleSettings)
+*/}}
+{{- define "conduit-helm.terminationGracePeriodSeconds" -}}
+{{- $component := default dict .component -}}
+{{- $moduleSettings := default dict .moduleSettings -}}
+{{- $global := default dict .root.Values.global -}}
+{{- coalesce $component.terminationGracePeriodSeconds $moduleSettings.terminationGracePeriodSeconds $global.terminationGracePeriodSeconds 30 -}}
+{{- end -}}
+
+{{/*
+-------------------- External Redis --------------------
+*/}}
+
+{{/*
+JSON of externalRedis.config (a map is serialised, a string must already be a JSON object). Empty when unset.
+*/}}
+{{- define "conduit-helm.externalRedis.configJson" -}}
+{{- $c := .Values.externalRedis.config -}}
+{{- if kindIs "string" $c -}}
+{{- if $c -}}
+{{- if hasKey (fromJson $c) "Error" -}}
+{{- fail (printf "externalRedis.config is not a valid JSON object: %s" (get (fromJson $c) "Error")) -}}
+{{- end -}}
+{{- $c | trim -}}
+{{- end -}}
+{{- else if $c -}}
+{{- toJson $c -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+"true" when Redis is configured through externalRedis.config or externalRedis.existingConfigSecret (REDIS_CONFIG).
+*/}}
+{{- define "conduit-helm.externalRedis.configured" -}}
+{{- if or .Values.externalRedis.existingConfigSecret (include "conduit-helm.externalRedis.configJson" .) -}}
+{{- if .Values.redis.enabled -}}
+{{- fail "externalRedis.config / externalRedis.existingConfigSecret require redis.enabled=false" -}}
+{{- end -}}
+true
+{{- end -}}
 {{- end -}}
