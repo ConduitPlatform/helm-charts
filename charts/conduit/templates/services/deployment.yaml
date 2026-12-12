@@ -47,6 +47,7 @@ spec:
       {{- end }}
     spec:
       serviceAccountName: {{ include "conduit-helm.serviceAccountName" $ }}
+      terminationGracePeriodSeconds: {{ include "conduit-helm.terminationGracePeriodSeconds" (dict "root" $ "component" $spec "moduleSettings" $moduleSettings) }}
       {{- with $.Values.global.imagePullSecrets }}
       imagePullSecrets:
         {{- toYaml . | nindent 6 }}
@@ -81,14 +82,14 @@ spec:
             - name: metrics
               containerPort: {{ default $moduleSettings.metrics.service.targetPort $specMetricsService.targetPort }}
             {{- end }}
+          {{- $healthNames := include "conduit-helm.healthNamesEnabled" (dict "overrides" (list $spec.healthNames $moduleSettings.healthNames $.Values.global.healthNames)) }}
           {{- $specReadiness := default (dict) $spec.readinessProbe }}
           {{- $moduleReadiness := default (dict) $moduleSettings.readinessProbe }}
           {{- $specLiveness := default (dict) $spec.livenessProbe }}
           {{- $moduleLiveness := default (dict) $moduleSettings.livenessProbe }}
           {{- if eq (include "conduit-helm.probeEnabled" (dict "overrides" (list $specReadiness $moduleReadiness $.Values.global.probes.readiness))) "true" }}
           readinessProbe:
-            grpc:
-              port: {{ coalesce $spec.containerPort $moduleSettings.containerPort $.Values.global.config.grpc_port }}
+            {{- include "conduit-helm.grpcProbe" (dict "port" (coalesce $spec.containerPort $moduleSettings.containerPort $.Values.global.config.grpc_port) "kind" "readiness" "enabled" $healthNames "overrides" (list $specReadiness $moduleReadiness $.Values.global.probes.readiness)) | nindent 12 }}
             initialDelaySeconds: {{ coalesce $specReadiness.initialDelaySeconds $moduleReadiness.initialDelaySeconds $.Values.global.probes.readiness.initialDelaySeconds }}
             periodSeconds: {{ coalesce $specReadiness.periodSeconds $moduleReadiness.periodSeconds $.Values.global.probes.readiness.periodSeconds }}
             timeoutSeconds: {{ coalesce $specReadiness.timeoutSeconds $moduleReadiness.timeoutSeconds $.Values.global.probes.readiness.timeoutSeconds }}
@@ -97,15 +98,14 @@ spec:
           {{- end }}
           {{- if eq (include "conduit-helm.probeEnabled" (dict "overrides" (list $specLiveness $moduleLiveness $.Values.global.probes.liveness))) "true" }}
           livenessProbe:
-            grpc:
-              port: {{ coalesce $spec.containerPort $moduleSettings.containerPort $.Values.global.config.grpc_port }}
+            {{- include "conduit-helm.grpcProbe" (dict "port" (coalesce $spec.containerPort $moduleSettings.containerPort $.Values.global.config.grpc_port) "kind" "liveness" "enabled" $healthNames "overrides" (list $specLiveness $moduleLiveness $.Values.global.probes.liveness)) | nindent 12 }}
             initialDelaySeconds: {{ coalesce $specLiveness.initialDelaySeconds $moduleLiveness.initialDelaySeconds $.Values.global.probes.liveness.initialDelaySeconds }}
             periodSeconds: {{ coalesce $specLiveness.periodSeconds $moduleLiveness.periodSeconds $.Values.global.probes.liveness.periodSeconds }}
             timeoutSeconds: {{ coalesce $specLiveness.timeoutSeconds $moduleLiveness.timeoutSeconds $.Values.global.probes.liveness.timeoutSeconds }}
             successThreshold: {{ coalesce $specLiveness.successThreshold $moduleLiveness.successThreshold $.Values.global.probes.liveness.successThreshold }}
             failureThreshold: {{ coalesce $specLiveness.failureThreshold $moduleLiveness.failureThreshold $.Values.global.probes.liveness.failureThreshold }}
           {{- end }}
-          {{- with include "conduit-helm.startupProbe" (dict "probe" (include "conduit-helm.mergeStartupProbe" (dict "module" $moduleSettings.startupProbe "spec" $spec.startupProbe) | fromYaml) "handler" (dict "grpc" (dict "port" (coalesce $spec.containerPort $moduleSettings.containerPort $.Values.global.config.grpc_port)))) }}
+          {{- with include "conduit-helm.startupProbe" (dict "probe" (include "conduit-helm.mergeStartupProbe" (dict "module" $moduleSettings.startupProbe "spec" $spec.startupProbe) | fromYaml) "defaults" $.Values.global.probes.startup "enabled" $healthNames "handler" (dict "grpc" (dict "port" (coalesce $spec.containerPort $moduleSettings.containerPort $.Values.global.config.grpc_port)))) }}
           startupProbe:
             {{- . | nindent 12 }}
           {{- end }}
@@ -120,7 +120,7 @@ spec:
             {{- end }}
           env:
             - name: SERVICE_URL
-              value: {{ $headlessName }}:{{ default $moduleSettings.service.tcp_port $specService.tcp_port }}
+              value: {{ $headlessName }}:{{ coalesce $spec.containerPort $moduleSettings.containerPort $.Values.global.config.grpc_port }}
             - name: CONDUIT_NAMESPACE
               value: {{ $.Release.Namespace }}
             {{- if $.Values.global.secret.grpc_enable }}

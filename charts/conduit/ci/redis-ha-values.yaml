@@ -1,0 +1,10 @@
+# External Redis HA (Sentinel): the whole ioredis configuration is passed to core as REDIS_CONFIG.
+# The built-in Redis and the wait-for-redis init container are not rendered.
+redis:
+  enabled: false
+externalRedis:
+  config:
+    sentinels:
+      - host: redis-ha.redis.svc.cluster.local
+        port: 26379
+    name: mymaster

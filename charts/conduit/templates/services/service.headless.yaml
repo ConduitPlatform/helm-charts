@@ -34,7 +34,7 @@ metadata:
   {{- end }}
 spec:
   clusterIP: None
-  publishNotReadyAddresses: true
+  publishNotReadyAddresses: {{ include "conduit-helm.publishNotReadyAddresses" (dict "root" $ "service" (list $spec.service $moduleSettings.service) "readiness" (list $spec.readinessProbe $moduleSettings.readinessProbe $.Values.global.probes.readiness) "health" (list $spec.healthNames $moduleSettings.healthNames $.Values.global.healthNames)) }}
   selector:
 {{ include "conduit-helm.selectorLabels" $ | indent 4 }}
     app: {{ $appName }}

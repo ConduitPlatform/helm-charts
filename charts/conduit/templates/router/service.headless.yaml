@@ -18,7 +18,7 @@ metadata:
     {{- end }}
 spec:
   clusterIP: None
-  publishNotReadyAddresses: true
+  publishNotReadyAddresses: {{ include "conduit-helm.publishNotReadyAddresses" (dict "root" . "service" (list .Values.router.service) "readiness" (list .Values.router.readinessProbe $.Values.global.probes.readiness) "functionalReadiness" true "health" (list .Values.router.healthNames .Values.global.healthNames)) }}
   selector:
 {{ include "conduit-helm.selectorLabels" . | indent 4 }}
     app: {{ template "conduit-helm.router.fullname" . }}
