@@ -1,5 +1,7 @@
 # Multi-replica deployment and the service discovery / graceful termination options.
 global:
+  healthNames:
+    enabled: true
   headlessService:
     publishNotReadyAddresses: false
   terminationGracePeriodSeconds: 40
@@ -36,12 +38,8 @@ install:
   # An image that predates the `liveness`/`readiness` health names: probe the functional state
   authorization:
     enabled: true
-    readinessProbe:
-      grpcService: ""
-    livenessProbe:
-      grpcService: ""
-    startupProbe:
-      grpcService: ""
+    healthNames:
+      enabled: false
   storage:
     enabled: true
     startupProbe:

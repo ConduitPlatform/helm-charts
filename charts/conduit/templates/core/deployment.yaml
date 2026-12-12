@@ -76,11 +76,12 @@ spec:
             {{- with .Values.core.envFrom }}
               {{- toYaml . | nindent 12 }}
             {{- end }}
+          {{- $healthNames := include "conduit-helm.healthNamesEnabled" (dict "overrides" (list .Values.core.healthNames $.Values.global.healthNames)) }}
           {{- $readiness := default (dict) .Values.core.readinessProbe }}
           {{- $liveness := default (dict) .Values.core.livenessProbe }}
           {{- if eq (include "conduit-helm.probeEnabled" (dict "overrides" (list $readiness $.Values.global.probes.readiness))) "true" }}
           readinessProbe:
-            {{- include "conduit-helm.grpcProbe" (dict "port" (default .Values.global.config.grpc_port .Values.core.containerPort) "overrides" (list $readiness $.Values.global.probes.readiness)) | nindent 12 }}
+            {{- include "conduit-helm.grpcProbe" (dict "port" (default .Values.global.config.grpc_port .Values.core.containerPort) "kind" "readiness" "enabled" $healthNames "overrides" (list $readiness $.Values.global.probes.readiness)) | nindent 12 }}
             initialDelaySeconds: {{ default $.Values.global.probes.readiness.initialDelaySeconds $readiness.initialDelaySeconds }}
             periodSeconds: {{ default $.Values.global.probes.readiness.periodSeconds $readiness.periodSeconds }}
             timeoutSeconds: {{ default $.Values.global.probes.readiness.timeoutSeconds $readiness.timeoutSeconds }}
@@ -89,14 +90,14 @@ spec:
           {{- end }}
           {{- if eq (include "conduit-helm.probeEnabled" (dict "overrides" (list $liveness $.Values.global.probes.liveness))) "true" }}
           livenessProbe:
-            {{- include "conduit-helm.grpcProbe" (dict "port" (default .Values.global.config.grpc_port .Values.core.containerPort) "overrides" (list $liveness $.Values.global.probes.liveness)) | nindent 12 }}
+            {{- include "conduit-helm.grpcProbe" (dict "port" (default .Values.global.config.grpc_port .Values.core.containerPort) "kind" "liveness" "enabled" $healthNames "overrides" (list $liveness $.Values.global.probes.liveness)) | nindent 12 }}
             initialDelaySeconds: {{ default $.Values.global.probes.liveness.initialDelaySeconds $liveness.initialDelaySeconds }}
             periodSeconds: {{ default $.Values.global.probes.liveness.periodSeconds $liveness.periodSeconds }}
             timeoutSeconds: {{ default $.Values.global.probes.liveness.timeoutSeconds $liveness.timeoutSeconds }}
             successThreshold: {{ default $.Values.global.probes.liveness.successThreshold $liveness.successThreshold }}
             failureThreshold: {{ default $.Values.global.probes.liveness.failureThreshold $liveness.failureThreshold }}
           {{- end }}
-          {{- with include "conduit-helm.startupProbe" (dict "probe" .Values.core.startupProbe "defaults" $.Values.global.probes.startup "handler" (dict "grpc" (dict "port" (default .Values.global.config.grpc_port .Values.core.containerPort)))) }}
+          {{- with include "conduit-helm.startupProbe" (dict "probe" .Values.core.startupProbe "defaults" $.Values.global.probes.startup "enabled" $healthNames "handler" (dict "grpc" (dict "port" (default .Values.global.config.grpc_port .Values.core.containerPort)))) }}
           startupProbe:
             {{- . | nindent 12 }}
           {{- end }}
@@ -113,8 +114,9 @@ spec:
                   name: {{ .Values.externalRedis.existingConfigSecret }}
                   key: {{ .Values.externalRedis.existingConfigSecretKey | default "redis-config" }}
             {{- else }}
+            {{- /* Kubernetes expands $(VAR) in env values and turns $$ into $, so every $ is doubled to keep the JSON (e.g. a password) literal */}}
             - name: REDIS_CONFIG
-              value: {{ include "conduit-helm.externalRedis.configJson" . | quote }}
+              value: {{ include "conduit-helm.externalRedis.configJson" . | replace "$" "$$" | quote }}
             {{- end }}
             {{- else if .Values.redis.enabled }}
             - name: REDIS_HOST

@@ -9,4 +9,4 @@ Loki: loki.setup or externalLoki.url. Prometheus: prometheus.setup or externalPr
 
 install.embeddings.enabled deploys the embeddings workload only. Requires global.secret.grpc_enable.
 
-The default probes query the gRPC health names liveness/readiness: images that predate them need global.probes.{readiness,liveness,startup}.grpcService="" and global.headlessService.publishNotReadyAddresses=true.
+Health names: the probes query the gRPC health service "" (legacy) and the headless Services publish not-ready addresses. Set global.healthNames.enabled=true (per component: healthNames.enabled) to use the liveness/readiness names; it needs Conduit images that include them (core and every module, a release newer than v0.16.17) and will become the default in the chart release that bumps appVersion.

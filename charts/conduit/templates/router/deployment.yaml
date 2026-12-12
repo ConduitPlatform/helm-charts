@@ -60,7 +60,7 @@ spec:
             - containerPort: 3000
             - containerPort: 3001
           {{- $preStop := default dict .Values.router.preStop }}
-          {{- $preStopSleep := ternary (int $preStop.sleepSeconds) 5 (hasKey $preStop "sleepSeconds") }}
+          {{- $preStopSleep := ternary 5 (int $preStop.sleepSeconds) (kindIs "invalid" $preStop.sleepSeconds) }}
           {{- if and (ne (toString $preStop.enabled) "false") (gt $preStopSleep 0) }}
           lifecycle:
             preStop:
@@ -72,11 +72,12 @@ spec:
                 command: ["sleep", {{ $preStopSleep | quote }}]
               {{- end }}
           {{- end }}
+          {{- $healthNames := include "conduit-helm.healthNamesEnabled" (dict "overrides" (list .Values.router.healthNames $.Values.global.healthNames)) }}
           {{- $readiness := default (dict) .Values.router.readinessProbe }}
           {{- $liveness := default (dict) .Values.router.livenessProbe }}
           {{- if eq (include "conduit-helm.probeEnabled" (dict "overrides" (list $readiness $.Values.global.probes.readiness))) "true" }}
           readinessProbe:
-            {{- include "conduit-helm.grpcProbe" (dict "port" (default .Values.global.config.grpc_port .Values.router.containerPort) "overrides" (list $readiness $.Values.global.probes.readiness)) | nindent 12 }}
+            {{- include "conduit-helm.grpcProbe" (dict "port" (default .Values.global.config.grpc_port .Values.router.containerPort) "kind" "readiness" "enabled" $healthNames "overrides" (list $readiness $.Values.global.probes.readiness)) | nindent 12 }}
             initialDelaySeconds: {{ default $.Values.global.probes.readiness.initialDelaySeconds $readiness.initialDelaySeconds }}
             periodSeconds: {{ default $.Values.global.probes.readiness.periodSeconds $readiness.periodSeconds }}
             timeoutSeconds: {{ default $.Values.global.probes.readiness.timeoutSeconds $readiness.timeoutSeconds }}
@@ -85,14 +86,14 @@ spec:
           {{- end }}
           {{- if eq (include "conduit-helm.probeEnabled" (dict "overrides" (list $liveness $.Values.global.probes.liveness))) "true" }}
           livenessProbe:
-            {{- include "conduit-helm.grpcProbe" (dict "port" (default .Values.global.config.grpc_port .Values.router.containerPort) "overrides" (list $liveness $.Values.global.probes.liveness)) | nindent 12 }}
+            {{- include "conduit-helm.grpcProbe" (dict "port" (default .Values.global.config.grpc_port .Values.router.containerPort) "kind" "liveness" "enabled" $healthNames "overrides" (list $liveness $.Values.global.probes.liveness)) | nindent 12 }}
             initialDelaySeconds: {{ default $.Values.global.probes.liveness.initialDelaySeconds $liveness.initialDelaySeconds }}
             periodSeconds: {{ default $.Values.global.probes.liveness.periodSeconds $liveness.periodSeconds }}
             timeoutSeconds: {{ default $.Values.global.probes.liveness.timeoutSeconds $liveness.timeoutSeconds }}
             successThreshold: {{ default $.Values.global.probes.liveness.successThreshold $liveness.successThreshold }}
             failureThreshold: {{ default $.Values.global.probes.liveness.failureThreshold $liveness.failureThreshold }}
           {{- end }}
-          {{- with include "conduit-helm.startupProbe" (dict "probe" .Values.router.startupProbe "defaults" $.Values.global.probes.startup "handler" (dict "grpc" (dict "port" (default .Values.global.config.grpc_port .Values.router.containerPort)))) }}
+          {{- with include "conduit-helm.startupProbe" (dict "probe" .Values.router.startupProbe "defaults" $.Values.global.probes.startup "enabled" $healthNames "handler" (dict "grpc" (dict "port" (default .Values.global.config.grpc_port .Values.router.containerPort)))) }}
           startupProbe:
             {{- . | nindent 12 }}
           {{- end }}

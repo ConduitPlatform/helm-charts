@@ -32,31 +32,39 @@ global:
     metrics_port: 9100
     # -- Override for "conduit-helm.conduit.url"
     conduit_url: ""
-  # -- Global probe settings. The gRPC probes of core, database, router and every `install.*` module query the
-  # health service names `liveness` and `readiness` (Conduit images that include them; `""` is the functional state).
-  # Each probe's `grpcService` can be overridden per component like the other probe fields
-  # (`install.<module>` > `module-settings` > `global.probes`). Setting `grpcService: ""` restores the previous
-  # behaviour (probe the empty service name) and is REQUIRED for images older than the Conduit version that introduced
-  # the `liveness`/`readiness` names: they answer SERVICE_UNKNOWN, which makes a gRPC probe fail.
+  # -- Conduit health names. The gRPC probes query the health service `""` (the functional state) by default; with
+  # `enabled: true` they query `readiness` (readiness probe) and `liveness` (liveness and startup probes) instead, and the
+  # headless Services stop publishing not-Ready addresses (see `headlessService`). This REQUIRES Conduit images that
+  # include the `liveness`/`readiness` names, core and every module (a Conduit release newer than v0.16.17 that includes
+  # them): older images answer SERVICE_UNKNOWN, which makes a gRPC probe fail. It will become the default in the chart
+  # release that bumps `appVersion`. Overridable per component with `healthNames.enabled`
+  # (`install.<module>` > `module-settings` > `global.healthNames`; core, database and router have their own).
+  # An explicit probe `grpcService` or `publishNotReadyAddresses` always wins over the switch.
+  healthNames:
+    # -- Use the `liveness`/`readiness` health names (needs images that include them)
+    enabled: false
+  # -- Global probe settings. The gRPC probes of core, database, router and every `install.*` module query the health
+  # service chosen by `healthNames` unless a probe sets `grpcService` (`install.<module>` > `module-settings` >
+  # `global.probes`; `""` is the functional state, unset or null follows the switch).
   probes:
     readiness:
       # -- Set to false to omit readiness probes everywhere (overridable per component with `readinessProbe.enabled`)
       enabled: true
-      # -- gRPC health service queried by the readiness probe. `readiness` is SERVING once the module registered with core and can take RPCs (core: bootstrap and registry recovery finished), NOT_SERVING before that and while shutting down. It does not depend on the module being `active` or on its peers. `""` queries the functional state (images that predate the names)
-      grpcService: readiness
+      # -- gRPC health service queried by the readiness probe. Unset (null) follows `healthNames`: `readiness` when enabled, `""` otherwise. `readiness` is SERVING once the module registered with core and can take RPCs (core: bootstrap and registry recovery finished), NOT_SERVING before that and while shutting down; it does not depend on the module being `active` or on its peers. `""` queries the functional state
+      grpcService:
       initialDelaySeconds: 10
       periodSeconds: 5
-      timeoutSeconds: 1
+      timeoutSeconds: 3
       successThreshold: 1
       failureThreshold: 5
     liveness:
       # -- Set to false to omit liveness probes everywhere (overridable per component with `livenessProbe.enabled`)
       enabled: true
-      # -- gRPC health service queried by the liveness probe. `liveness` is SERVING whenever the process answers gRPC, independent of core, peers or config. `""` queries the functional state (images that predate the names)
-      grpcService: liveness
+      # -- gRPC health service queried by the liveness probe. Unset (null) follows `healthNames`: `liveness` when enabled, `""` otherwise. `liveness` is SERVING whenever the process answers gRPC, independent of core, peers or config
+      grpcService:
       initialDelaySeconds: 20
       periodSeconds: 10
-      timeoutSeconds: 1
+      timeoutSeconds: 5
       successThreshold: 1
       failureThreshold: 5
     # -- Default startup probe of core, database, router and the `install.*` modules (gRPC). It is used when the
@@ -68,16 +76,16 @@ global:
     # one component with `startupProbe: {enabled: true}`. Admin, redis and mongodb are not affected.
     startup:
       enabled: true
-      # -- gRPC health service queried by the default startup probe (and by a component `startupProbe` that sets no handler). `liveness` needs an image that includes the names, `""` restores the old behaviour. A component `startupProbe.grpcService` overrides it
-      grpcService: liveness
+      # -- gRPC health service queried by the default startup probe. Unset (null) follows `healthNames`: `liveness` when enabled, `""` otherwise. A component `startupProbe.grpcService` overrides it. It is added to the chart's own grpc handler only (the default probe, or a component probe without handler), never to a component probe that brings its own handler
+      grpcService:
       periodSeconds: 5
-      timeoutSeconds: 1
+      timeoutSeconds: 5
       failureThreshold: 60
   # -- Headless Services (`<component>-headless`, used for gRPC service discovery by core and modules)
   headlessService:
-    # -- Publish the addresses of pods that are not Ready in the headless Services of core, database, router and the `install.*` modules (overridable with `service.publishNotReadyAddresses` of each component, `module-settings` and `install.<module>`). Defaults to false: with the `readiness` health name a pod is Ready once it registered and can take RPCs (independent of `active`, so core can still reach an inactive module to reconfigure it), so not-ready pods are only starting, shutting-down or crash-looping ones, which gRPC clients must not resolve. Set to true to restore the previous behaviour (also needed with images that do not answer the `readiness` name unless `grpcService` is set to `""`)
-    publishNotReadyAddresses: false
-  # -- Pod `terminationGracePeriodSeconds` of core, database, router and the `install.*` modules (overridable per component with `terminationGracePeriodSeconds`). The app drains for ~5s (`SHUTDOWN_DRAIN_MS`) and closes its gRPC server within `SHUTDOWN_TIMEOUT_MS` (15s), so 30 leaves room for the router `preStop` sleep. Raise it if you raise those variables
+    # -- Publish the addresses of pods that are not Ready in the headless Services of core, database, router and the `install.*` modules (overridable with `service.publishNotReadyAddresses` of each component, `module-settings` and `install.<module>`). Unset (null) follows the readiness health service of each component: `false` when it is `readiness` (a pod is Ready once it registered and can take RPCs, independent of `active`, so core can still reach an inactive module to reconfigure it; not-ready pods are only starting, shutting-down or crash-looping ones, which gRPC clients must not resolve), `true` when it is `""` (an inactive module reports NOT_SERVING there and must stay reachable so core can call its `setConfig`)
+    publishNotReadyAddresses:
+  # -- Pod `terminationGracePeriodSeconds` of core, database, router and the `install.*` modules (overridable per component with `terminationGracePeriodSeconds`; 0 is honoured). The app drains for ~5s (`SHUTDOWN_DRAIN_MS`) and closes its gRPC server within `SHUTDOWN_TIMEOUT_MS` (15s), so 30 leaves room for the router `preStop` sleep. Raise it if you raise those variables
   terminationGracePeriodSeconds: 30
   secret:
     # -- Use this Secret instead of creating one. Must contain MASTER_KEY and, if grpc_enable, GRPC_KEY.
@@ -132,7 +140,7 @@ securityContext:
 # -- You may comment it out, if you wish to enable a specific metrics configuration for a microservice.
 # -- Every install.<module> entry may also set `priorityClassName`, `strategy`, `startupProbe`, `readinessProbe`/`livenessProbe` (incl. `enabled: false`)
 # -- and the other keys documented under `module-settings` (install.<module> > module-settings > global; `module-settings` applies only to `install.*` modules). `metrics` and `service` are optional per module.
-# -- `terminationGracePeriodSeconds`, `service.publishNotReadyAddresses` and the probes' `grpcService` can be set per module too (see `global`).
+# -- `terminationGracePeriodSeconds`, `healthNames.enabled`, `service.publishNotReadyAddresses` and the probes' `grpcService` can be set per module too (see `global`).
 
 install:
   authentication:
@@ -260,6 +268,9 @@ module-settings:
   # -- Pod terminationGracePeriodSeconds for install.* modules (overrides `global.terminationGracePeriodSeconds` when set)
   # @default -- unset (uses `global.terminationGracePeriodSeconds`)
   terminationGracePeriodSeconds:
+  # -- Use the `liveness`/`readiness` health names for install.* modules (`install.<module>.healthNames` > this > `global.healthNames`). Needs images that include them (see `global.healthNames`)
+  # @default -- unset (uses `global.healthNames`)
+  healthNames: {}
 
   # -- Resource limits and requests
   resources:
@@ -310,7 +321,7 @@ module-settings:
     # -- Service tcp port (ClusterIP Service). Modules register the headless Service name with the container port (`containerPort`), not this port, because headless Services bypass port mapping
     tcp_port: 5000
     # -- Publish not-Ready pod addresses in the headless Service of install.* modules (overrides `global.headlessService.publishNotReadyAddresses` when set)
-    # @default -- unset (uses `global.headlessService.publishNotReadyAddresses`)
+    # @default -- unset (uses `global.headlessService.publishNotReadyAddresses`, else follows the readiness health service)
     publishNotReadyAddresses:
 
   # -- Metrics service configuration
@@ -517,6 +528,9 @@ core:
   # -- Pod terminationGracePeriodSeconds (overrides `global.terminationGracePeriodSeconds` when set)
   # @default -- unset (uses `global.terminationGracePeriodSeconds`)
   terminationGracePeriodSeconds:
+  # -- Use the `liveness`/`readiness` health names for core. Needs images that include them (see `global.healthNames`)
+  # @default -- unset (uses `global.healthNames`)
+  healthNames: {}
 
   image:
     # -- Image name
@@ -588,7 +602,7 @@ core:
     # -- Core service annotations
     annotations: {}
     # -- Publish not-Ready pod addresses in the core headless Service (overrides `global.headlessService.publishNotReadyAddresses` when set)
-    # @default -- unset (uses `global.headlessService.publishNotReadyAddresses`)
+    # @default -- unset (uses `global.headlessService.publishNotReadyAddresses`, else follows the readiness health service)
     publishNotReadyAddresses:
     # -- Core service tcp port
     tcp_port: 80
@@ -715,6 +729,9 @@ database:
   # -- Pod terminationGracePeriodSeconds (overrides `global.terminationGracePeriodSeconds` when set)
   # @default -- unset (uses `global.terminationGracePeriodSeconds`)
   terminationGracePeriodSeconds:
+  # -- Use the `liveness`/`readiness` health names for database. Needs images that include them (see `global.healthNames`)
+  # @default -- unset (uses `global.healthNames`)
+  healthNames: {}
 
   image:
     # -- Image name
@@ -776,7 +793,7 @@ database:
     # -- Database service tcp port (ClusterIP Service). The module registers the headless Service name with the container port (`database.containerPort`), not this port
     tcp_port: 5000
     # -- Publish not-Ready pod addresses in the database headless Service (overrides `global.headlessService.publishNotReadyAddresses` when set)
-    # @default -- unset (uses `global.headlessService.publishNotReadyAddresses`)
+    # @default -- unset (uses `global.headlessService.publishNotReadyAddresses`, else follows the readiness health service)
     publishNotReadyAddresses:
 
   # -- Database metrics service configuration
@@ -851,6 +868,9 @@ router:
   # -- Pod terminationGracePeriodSeconds (overrides `global.terminationGracePeriodSeconds` when set)
   # @default -- unset (uses `global.terminationGracePeriodSeconds`)
   terminationGracePeriodSeconds:
+  # -- Use the `liveness`/`readiness` health names for router. Needs images that include them (see `global.healthNames`)
+  # @default -- unset (uses `global.healthNames`)
+  healthNames: {}
 
   image:
     # -- Image name
@@ -917,7 +937,7 @@ router:
     # -- Router service annotations
     annotations: {}
     # -- Publish not-Ready pod addresses in the router headless Service (overrides `global.headlessService.publishNotReadyAddresses` when set)
-    # @default -- unset (uses `global.headlessService.publishNotReadyAddresses`)
+    # @default -- unset (uses `global.headlessService.publishNotReadyAddresses`, else follows the readiness health service)
     publishNotReadyAddresses:
     # -- Router service tcp port
     tcp_port: 80

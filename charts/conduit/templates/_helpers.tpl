@@ -427,13 +427,25 @@ Usage: include "conduit-helm.probeEnabled" (dict "overrides" (list $spec.readine
 {{- end -}}
 
 {{/*
-gRPC probe handler (`grpc:` block, to be piped through nindent). The health service name is taken from the first
-override map that holds a string `grpcService` (an empty string is a valid value: it renders no `service` field,
-i.e. the pre-0.3.0 behaviour for images that do not answer the `liveness`/`readiness` names).
-Usage: include "conduit-helm.grpcProbe" (dict "port" 5000 "overrides" (list $spec.readinessProbe $moduleSettings.readinessProbe $.Values.global.probes.readiness))
+Whether the Conduit health names (`liveness`/`readiness`) are used: first boolean `enabled` found in the
+`healthNames` maps given (component, module-settings, global.healthNames; null and absent are the same), else false.
+Renders "true" or "false".
+Usage: include "conduit-helm.healthNamesEnabled" (dict "overrides" (list $spec.healthNames $moduleSettings.healthNames $.Values.global.healthNames))
 */}}
-{{- define "conduit-helm.grpcProbe" -}}
+{{- define "conduit-helm.healthNamesEnabled" -}}
+{{- include "conduit-helm.firstBool" (dict "key" "enabled" "overrides" .overrides "fallback" false) -}}
+{{- end -}}
+
+{{/*
+gRPC health service queried by a probe (renders "" for the empty, functional-state name). `kind` is readiness, liveness
+or startup. The first override map holding a string `grpcService` wins (the empty string is a valid value); null and
+absent are the same. Without one the name follows the health names switch (`enabled`, "true"/"false"): off queries "",
+on queries `readiness` (readiness probes) or `liveness` (liveness and startup probes).
+Usage: include "conduit-helm.healthService" (dict "kind" "readiness" "enabled" "false" "overrides" (list $spec.readinessProbe $moduleSettings.readinessProbe $.Values.global.probes.readiness))
+*/}}
+{{- define "conduit-helm.healthService" -}}
 {{- $service := "" -}}
+{{- if eq .enabled "true" -}}{{- $service = ternary "readiness" "liveness" (eq .kind "readiness") -}}{{- end -}}
 {{- $found := false -}}
 {{- range $o := .overrides -}}
 {{- if and (not $found) (kindIs "map" $o) (kindIs "string" $o.grpcService) -}}
@@ -441,6 +453,15 @@ Usage: include "conduit-helm.grpcProbe" (dict "port" 5000 "overrides" (list $spe
 {{- $service = $o.grpcService -}}
 {{- end -}}
 {{- end -}}
+{{- $service -}}
+{{- end -}}
+
+{{/*
+gRPC probe handler (`grpc:` block, to be piped through nindent); the `service` field is omitted for "" (see healthService).
+Usage: include "conduit-helm.grpcProbe" (dict "port" 5000 "kind" "readiness" "enabled" "false" "overrides" (list $spec.readinessProbe $moduleSettings.readinessProbe $.Values.global.probes.readiness))
+*/}}
+{{- define "conduit-helm.grpcProbe" -}}
+{{- $service := include "conduit-helm.healthService" (dict "kind" .kind "enabled" .enabled "overrides" .overrides) -}}
 grpc:
   port: {{ .port }}
 {{- if $service }}
@@ -454,10 +475,13 @@ Body of a startupProbe (empty when no probe is rendered). The probe is passed th
 tcpSocket or exec) the component's default handler (the one its readiness/liveness probes use) is added.
 Optional `defaults` (global.probes.startup): used instead when the given probe is empty, unless `defaults.enabled`
 is false and the probe does not set `enabled: true`. A probe that sets any field is never combined with the
-defaults, so existing user values render exactly as before. `grpcService` (probe, else defaults) is added to a
-default grpc handler as its `service`.
+defaults, so existing user values render exactly as before.
+`grpcService` becomes the `service` of the chart's own grpc handler only: the default probe body (probe's own
+`grpcService`, else defaults', else the health names switch) or a user probe without handler (probe's own
+`grpcService`; else, only when `enabled` is "true", defaults' or `liveness`; with the switch off it queries "" as before).
+A user probe with its own handler is never given a service.
 Usage:
-  {{- with include "conduit-helm.startupProbe" (dict "probe" $probe "defaults" $.Values.global.probes.startup "handler" (dict "grpc" (dict "port" 5000))) }}
+  {{- with include "conduit-helm.startupProbe" (dict "probe" $probe "defaults" $.Values.global.probes.startup "enabled" "false" "handler" (dict "grpc" (dict "port" 5000))) }}
   startupProbe:
     {{- . | nindent 4 }}
   {{- end }}
@@ -465,17 +489,20 @@ Usage:
 {{- define "conduit-helm.startupProbe" -}}
 {{- $probe := deepCopy (default dict .probe) -}}
 {{- $defaults := default dict .defaults -}}
+{{- $own := deepCopy $probe -}}
 {{- $disabled := and (kindIs "bool" $probe.enabled) (not $probe.enabled) -}}
 {{- $forced := and (kindIs "bool" $probe.enabled) $probe.enabled -}}
 {{- $service := "" -}}
-{{- if kindIs "string" $defaults.grpcService -}}{{- $service = $defaults.grpcService -}}{{- end -}}
-{{- if kindIs "string" $probe.grpcService -}}{{- $service = $probe.grpcService -}}{{- end -}}
 {{- $_ := unset $probe "enabled" -}}
 {{- $_ = unset $probe "grpcService" -}}
 {{- if and (not $disabled) (empty $probe) (not (empty $defaults)) -}}
 {{- if or $forced (not (kindIs "bool" $defaults.enabled)) $defaults.enabled -}}
 {{- $probe = omit $defaults "enabled" "grpcService" -}}
+{{- $service = include "conduit-helm.healthService" (dict "kind" "startup" "enabled" .enabled "overrides" (list $own $defaults)) -}}
 {{- end -}}
+{{- else if not $disabled -}}
+{{- $overrides := ternary (list $own $defaults) (list $own) (eq .enabled "true") -}}
+{{- $service = include "conduit-helm.healthService" (dict "kind" "startup" "enabled" .enabled "overrides" $overrides) -}}
 {{- end -}}
 {{- $hasHandler := false -}}
 {{- range $k := list "grpc" "httpGet" "tcpSocket" "exec" -}}
@@ -536,14 +563,46 @@ Usage: include "conduit-helm.firstBool" (dict "key" "publishNotReadyAddresses" "
 {{- end -}}
 
 {{/*
-terminationGracePeriodSeconds: component > module-settings > global.terminationGracePeriodSeconds > 30.
+Value of `publishNotReadyAddresses` of a headless Service. Precedence: an explicit boolean in `service` (component,
+module-settings), then an explicit global.headlessService.publishNotReadyAddresses (null and absent are the same),
+then the default: false when the component's effective readiness health service is `readiness` (a pod is Ready once it
+registered and can take RPCs, even when the module is inactive), true when it is "" (the functional state: an inactive
+module reports NOT_SERVING there and must stay reachable so core can call its setConfig). Renders "true" or "false".
+Usage: include "conduit-helm.publishNotReadyAddresses" (dict "root" $ "service" (list $spec.service $moduleSettings.service) "readiness" (list $spec.readinessProbe $moduleSettings.readinessProbe $.Values.global.probes.readiness) "health" (list $spec.healthNames $moduleSettings.healthNames $.Values.global.healthNames))
+*/}}
+{{- define "conduit-helm.publishNotReadyAddresses" -}}
+{{- $global := default dict .root.Values.global -}}
+{{- $headless := default dict $global.headlessService -}}
+{{- $service := dict "overrides" (concat .service (list $headless)) "key" "publishNotReadyAddresses" "fallback" "unset" -}}
+{{- $first := include "conduit-helm.firstBool" $service -}}
+{{- $explicit := false -}}
+{{- range $o := $service.overrides -}}
+{{- if and (kindIs "map" $o) (kindIs "bool" $o.publishNotReadyAddresses) -}}{{- $explicit = true -}}{{- end -}}
+{{- end -}}
+{{- if $explicit -}}
+{{- $first -}}
+{{- else -}}
+{{- $enabled := include "conduit-helm.healthNamesEnabled" (dict "overrides" .health) -}}
+{{- $readiness := include "conduit-helm.healthService" (dict "kind" "readiness" "enabled" $enabled "overrides" .readiness) -}}
+{{- ternary "true" "false" (eq $readiness "") -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+terminationGracePeriodSeconds: first value set (not null; 0 is honoured) in component, module-settings,
+global.terminationGracePeriodSeconds, else 30.
 Usage: include "conduit-helm.terminationGracePeriodSeconds" (dict "root" $ "component" $spec "moduleSettings" $moduleSettings)
 */}}
 {{- define "conduit-helm.terminationGracePeriodSeconds" -}}
-{{- $component := default dict .component -}}
-{{- $moduleSettings := default dict .moduleSettings -}}
-{{- $global := default dict .root.Values.global -}}
-{{- coalesce $component.terminationGracePeriodSeconds $moduleSettings.terminationGracePeriodSeconds $global.terminationGracePeriodSeconds 30 -}}
+{{- $result := 30 -}}
+{{- $found := false -}}
+{{- range $o := list (default dict .component) (default dict .moduleSettings) (default dict .root.Values.global) -}}
+{{- if and (not $found) (kindIs "map" $o) (not (kindIs "invalid" (index $o "terminationGracePeriodSeconds"))) -}}
+{{- $found = true -}}
+{{- $result = int (index $o "terminationGracePeriodSeconds") -}}
+{{- end -}}
+{{- end -}}
+{{- $result -}}
 {{- end -}}
 
 {{/*
