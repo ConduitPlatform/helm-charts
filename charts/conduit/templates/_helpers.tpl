@@ -440,12 +440,14 @@ Usage: include "conduit-helm.healthNamesEnabled" (dict "overrides" (list $spec.h
 gRPC health service queried by a probe (renders "" for the empty, functional-state name). `kind` is readiness, liveness
 or startup. The first override map holding a string `grpcService` wins (the empty string is a valid value); null and
 absent are the same. Without one the name follows the health names switch (`enabled`, "true"/"false"): off queries "",
-on queries `readiness` (readiness probes) or `liveness` (liveness and startup probes).
+on queries `readiness` (readiness probes) or `liveness` (liveness and startup probes). `functionalReadiness` (true) keeps
+the readiness default on "" even with the switch on, for a component whose `readiness` name turns SERVING before it can
+serve (the router).
 Usage: include "conduit-helm.healthService" (dict "kind" "readiness" "enabled" "false" "overrides" (list $spec.readinessProbe $moduleSettings.readinessProbe $.Values.global.probes.readiness))
 */}}
 {{- define "conduit-helm.healthService" -}}
 {{- $service := "" -}}
-{{- if eq .enabled "true" -}}{{- $service = ternary "readiness" "liveness" (eq .kind "readiness") -}}{{- end -}}
+{{- if and (eq .enabled "true") (not (and .functionalReadiness (eq .kind "readiness"))) -}}{{- $service = ternary "readiness" "liveness" (eq .kind "readiness") -}}{{- end -}}
 {{- $found := false -}}
 {{- range $o := .overrides -}}
 {{- if and (not $found) (kindIs "map" $o) (kindIs "string" $o.grpcService) -}}
@@ -458,10 +460,11 @@ Usage: include "conduit-helm.healthService" (dict "kind" "readiness" "enabled" "
 
 {{/*
 gRPC probe handler (`grpc:` block, to be piped through nindent); the `service` field is omitted for "" (see healthService).
+Optional `functionalReadiness` is passed to healthService.
 Usage: include "conduit-helm.grpcProbe" (dict "port" 5000 "kind" "readiness" "enabled" "false" "overrides" (list $spec.readinessProbe $moduleSettings.readinessProbe $.Values.global.probes.readiness))
 */}}
 {{- define "conduit-helm.grpcProbe" -}}
-{{- $service := include "conduit-helm.healthService" (dict "kind" .kind "enabled" .enabled "overrides" .overrides) -}}
+{{- $service := include "conduit-helm.healthService" (dict "kind" .kind "enabled" .enabled "overrides" .overrides "functionalReadiness" .functionalReadiness) -}}
 grpc:
   port: {{ .port }}
 {{- if $service }}
@@ -564,28 +567,30 @@ Usage: include "conduit-helm.firstBool" (dict "key" "publishNotReadyAddresses" "
 
 {{/*
 Value of `publishNotReadyAddresses` of a headless Service. Precedence: an explicit boolean in `service` (component,
-module-settings), then an explicit global.headlessService.publishNotReadyAddresses (null and absent are the same),
-then the default: false when the component's effective readiness health service is `readiness` (a pod is Ready once it
-registered and can take RPCs, even when the module is inactive), true when it is "" (the functional state: an inactive
-module reports NOT_SERVING there and must stay reachable so core can call its setConfig). Renders "true" or "false".
+module-settings); `true` when the component's effective readiness health service is "" (the functional state: an
+inactive module reports NOT_SERVING there and must stay reachable so core can call its setConfig; a global value cannot
+unpublish it); an explicit global.headlessService.publishNotReadyAddresses (null and absent are the same); else
+`false` (the readiness health service is `readiness`: a pod is Ready once it registered and can take RPCs, even when
+the module is inactive). Optional `functionalReadiness` as for healthService. Renders "true" or "false".
 Usage: include "conduit-helm.publishNotReadyAddresses" (dict "root" $ "service" (list $spec.service $moduleSettings.service) "readiness" (list $spec.readinessProbe $moduleSettings.readinessProbe $.Values.global.probes.readiness) "health" (list $spec.healthNames $moduleSettings.healthNames $.Values.global.healthNames))
 */}}
 {{- define "conduit-helm.publishNotReadyAddresses" -}}
 {{- $global := default dict .root.Values.global -}}
 {{- $headless := default dict $global.headlessService -}}
-{{- $service := dict "overrides" (concat .service (list $headless)) "key" "publishNotReadyAddresses" "fallback" "unset" -}}
-{{- $first := include "conduit-helm.firstBool" $service -}}
-{{- $explicit := false -}}
-{{- range $o := $service.overrides -}}
-{{- if and (kindIs "map" $o) (kindIs "bool" $o.publishNotReadyAddresses) -}}{{- $explicit = true -}}{{- end -}}
+{{- $result := "" -}}
+{{- range $o := .service -}}
+{{- if and (not $result) (kindIs "map" $o) (kindIs "bool" $o.publishNotReadyAddresses) -}}{{- $result = ternary "true" "false" $o.publishNotReadyAddresses -}}{{- end -}}
 {{- end -}}
-{{- if $explicit -}}
-{{- $first -}}
-{{- else -}}
+{{- if not $result -}}
 {{- $enabled := include "conduit-helm.healthNamesEnabled" (dict "overrides" .health) -}}
-{{- $readiness := include "conduit-helm.healthService" (dict "kind" "readiness" "enabled" $enabled "overrides" .readiness) -}}
-{{- ternary "true" "false" (eq $readiness "") -}}
+{{- $readiness := include "conduit-helm.healthService" (dict "kind" "readiness" "enabled" $enabled "overrides" .readiness "functionalReadiness" .functionalReadiness) -}}
+{{- if eq $readiness "" -}}
+{{- $result = "true" -}}
+{{- else -}}
+{{- $result = include "conduit-helm.firstBool" (dict "key" "publishNotReadyAddresses" "overrides" (list $headless) "fallback" false) -}}
 {{- end -}}
+{{- end -}}
+{{- $result -}}
 {{- end -}}
 
 {{/*
@@ -616,8 +621,10 @@ JSON of externalRedis.config (a map is serialised, a string must already be a JS
 {{- $c := .Values.externalRedis.config -}}
 {{- if kindIs "string" $c -}}
 {{- if $c -}}
-{{- if hasKey (fromJson $c) "Error" -}}
-{{- fail (printf "externalRedis.config is not a valid JSON object: %s" (get (fromJson $c) "Error")) -}}
+{{- $parsed := fromJson $c -}}
+{{- /* fromJson returns {"Error": "<message>"} instead of failing (Helm 3.8), and null for the JSON value null. A real object with an "Error" key is only a failure when it is that single key holding a JSON decoder message. */ -}}
+{{- if or (eq (toJson $parsed) "null") (and (eq (len $parsed) 1) (hasKey $parsed "Error") (kindIs "string" (get $parsed "Error")) (regexMatch "^(invalid character|unexpected end of JSON input|unexpected |json: cannot unmarshal)" (get $parsed "Error"))) -}}
+{{- fail (printf "externalRedis.config is not a valid JSON object: %s" (ternary "null is not an object" (get $parsed "Error") (eq (toJson $parsed) "null"))) -}}
 {{- end -}}
 {{- $c | trim -}}
 {{- end -}}

@@ -1,3 +1,4 @@
+{{- $health := default dict .Values.global.healthNames -}}
 Conduit is deployed.
 
 Admin UI (default login admin / admin):
@@ -9,4 +10,8 @@ Loki: loki.setup or externalLoki.url. Prometheus: prometheus.setup or externalPr
 
 install.embeddings.enabled deploys the embeddings workload only. Requires global.secret.grpc_enable.
 
+{{ if $health.enabled -}}
+Health names: the probes query the gRPC health service "liveness" (liveness and startup) and "readiness" (readiness) and the headless Services stop publishing not-ready addresses; the router's readiness probe still queries "". This needs Conduit images that include the names (core and every module, a release newer than v0.16.17); with older images the probes fail with SERVICE_UNKNOWN. Per component: healthNames.enabled.
+{{ else -}}
 Health names: the probes query the gRPC health service "" (legacy) and the headless Services publish not-ready addresses. Set global.healthNames.enabled=true (per component: healthNames.enabled) to use the liveness/readiness names; it needs Conduit images that include them (core and every module, a release newer than v0.16.17) and will become the default in the chart release that bumps appVersion.
+{{ end -}}

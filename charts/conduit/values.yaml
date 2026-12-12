@@ -39,13 +39,18 @@ global:
   # them): older images answer SERVICE_UNKNOWN, which makes a gRPC probe fail. It will become the default in the chart
   # release that bumps `appVersion`. Overridable per component with `healthNames.enabled`
   # (`install.<module>` > `module-settings` > `global.healthNames`; core, database and router have their own).
-  # An explicit probe `grpcService` or `publishNotReadyAddresses` always wins over the switch.
+  # An explicit probe `grpcService` or `publishNotReadyAddresses` always wins over the switch. The router is the exception
+  # for its readiness probe: its `readiness` name turns SERVING when the router registers with core, before it has started
+  # HTTP and recovered its routes, so its readiness probe keeps querying `""` (SERVING once it can serve) with the switch
+  # on (set `router.readinessProbe.grpcService` to change that); its liveness and startup probes use `liveness`, and its
+  # headless Service keeps publishing not-ready addresses.
   healthNames:
     # -- Use the `liveness`/`readiness` health names (needs images that include them)
     enabled: false
   # -- Global probe settings. The gRPC probes of core, database, router and every `install.*` module query the health
   # service chosen by `healthNames` unless a probe sets `grpcService` (`install.<module>` > `module-settings` >
   # `global.probes`; `""` is the functional state, unset or null follows the switch).
+  # The gRPC probes are native Kubernetes probes and need Kubernetes 1.24+.
   probes:
     readiness:
       # -- Set to false to omit readiness probes everywhere (overridable per component with `readinessProbe.enabled`)
@@ -83,7 +88,7 @@ global:
       failureThreshold: 60
   # -- Headless Services (`<component>-headless`, used for gRPC service discovery by core and modules)
   headlessService:
-    # -- Publish the addresses of pods that are not Ready in the headless Services of core, database, router and the `install.*` modules (overridable with `service.publishNotReadyAddresses` of each component, `module-settings` and `install.<module>`). Unset (null) follows the readiness health service of each component: `false` when it is `readiness` (a pod is Ready once it registered and can take RPCs, independent of `active`, so core can still reach an inactive module to reconfigure it; not-ready pods are only starting, shutting-down or crash-looping ones, which gRPC clients must not resolve), `true` when it is `""` (an inactive module reports NOT_SERVING there and must stay reachable so core can call its `setConfig`)
+    # -- Publish the addresses of pods that are not Ready in the headless Services of core, database, router and the `install.*` modules. Precedence per component: its own `service.publishNotReadyAddresses` (`install.<module>`, `module-settings`, `core`, `database`, `router`), then `true` whenever the component's readiness probe queries `""` (an inactive module reports NOT_SERVING there and must stay reachable so core can call its `setConfig`; this global value cannot unpublish such a component, the router included), then this value, then `false`. With the `readiness` name a pod is Ready once it registered and can take RPCs, independent of `active`; not-ready pods are only starting, shutting-down or crash-looping ones, which gRPC clients must not resolve
     publishNotReadyAddresses:
   # -- Pod `terminationGracePeriodSeconds` of core, database, router and the `install.*` modules (overridable per component with `terminationGracePeriodSeconds`; 0 is honoured). The app drains for ~5s (`SHUTDOWN_DRAIN_MS`) and closes its gRPC server within `SHUTDOWN_TIMEOUT_MS` (15s), so 30 leaves room for the router `preStop` sleep. Raise it if you raise those variables
   terminationGracePeriodSeconds: 30
@@ -320,8 +325,8 @@ module-settings:
     annotations: {}
     # -- Service tcp port (ClusterIP Service). Modules register the headless Service name with the container port (`containerPort`), not this port, because headless Services bypass port mapping
     tcp_port: 5000
-    # -- Publish not-Ready pod addresses in the headless Service of install.* modules (overrides `global.headlessService.publishNotReadyAddresses` when set)
-    # @default -- unset (uses `global.headlessService.publishNotReadyAddresses`, else follows the readiness health service)
+    # -- Publish not-Ready pod addresses in the headless Service of install.* modules (wins over everything else, see `global.headlessService.publishNotReadyAddresses`)
+    # @default -- unset (`true` while the readiness probe queries `""`, else `global.headlessService.publishNotReadyAddresses`, else `false`)
     publishNotReadyAddresses:
 
   # -- Metrics service configuration
@@ -601,8 +606,8 @@ core:
     labels: {}
     # -- Core service annotations
     annotations: {}
-    # -- Publish not-Ready pod addresses in the core headless Service (overrides `global.headlessService.publishNotReadyAddresses` when set)
-    # @default -- unset (uses `global.headlessService.publishNotReadyAddresses`, else follows the readiness health service)
+    # -- Publish not-Ready pod addresses in the core headless Service (wins over everything else, see `global.headlessService.publishNotReadyAddresses`)
+    # @default -- unset (`true` while the readiness probe queries `""`, else `global.headlessService.publishNotReadyAddresses`, else `false`)
     publishNotReadyAddresses:
     # -- Core service tcp port
     tcp_port: 80
@@ -792,8 +797,8 @@ database:
     annotations: {}
     # -- Database service tcp port (ClusterIP Service). The module registers the headless Service name with the container port (`database.containerPort`), not this port
     tcp_port: 5000
-    # -- Publish not-Ready pod addresses in the database headless Service (overrides `global.headlessService.publishNotReadyAddresses` when set)
-    # @default -- unset (uses `global.headlessService.publishNotReadyAddresses`, else follows the readiness health service)
+    # -- Publish not-Ready pod addresses in the database headless Service (wins over everything else, see `global.headlessService.publishNotReadyAddresses`)
+    # @default -- unset (`true` while the readiness probe queries `""`, else `global.headlessService.publishNotReadyAddresses`, else `false`)
     publishNotReadyAddresses:
 
   # -- Database metrics service configuration
@@ -868,7 +873,7 @@ router:
   # -- Pod terminationGracePeriodSeconds (overrides `global.terminationGracePeriodSeconds` when set)
   # @default -- unset (uses `global.terminationGracePeriodSeconds`)
   terminationGracePeriodSeconds:
-  # -- Use the `liveness`/`readiness` health names for router. Needs images that include them (see `global.healthNames`)
+  # -- Use the `liveness`/`readiness` health names for router. Needs images that include them (see `global.healthNames`). The router's readiness probe still queries `""` (see `global.healthNames`)
   # @default -- unset (uses `global.healthNames`)
   healthNames: {}
 
@@ -883,10 +888,10 @@ router:
     digest: ""
     imagePullPolicy: ""
 
-  # -- Delay SIGTERM so the router is removed from the Service/Ingress endpoints before it starts shutting down (it serves client HTTP/WebSocket traffic). The default runs `sleep` (present in the Alpine based Conduit images; use `type: sleep` on Kubernetes >= 1.30 to use the native action, which needs no binary in the image, or `enabled: false` for images without `sleep`). Keep `sleepSeconds` + the app drain (5s) + shutdown timeout (15s) below `terminationGracePeriodSeconds`
+  # -- Delay SIGTERM so the router is removed from the Service/Ingress endpoints before it starts shutting down (it serves client HTTP/WebSocket traffic). The default runs `sleep` (present in the Alpine based Conduit images; use `type: sleep` on Kubernetes 1.30+ for the native action, which needs no binary in the image, or `enabled: false` for images without `sleep`). Keep `sleepSeconds` + the app drain (5s) + shutdown timeout (15s) below `terminationGracePeriodSeconds`
   preStop:
     enabled: true
-    # -- `exec` runs `sleep <sleepSeconds>` in the container (works on any supported Kubernetes version); `sleep` uses the native `preStop.sleep` action (Kubernetes >= 1.30, alpha behind a feature gate in 1.29)
+    # -- `exec` runs `sleep <sleepSeconds>` in the container (needs `sleep` in the image); `sleep` uses the native `preStop.sleep` action (Kubernetes 1.30+, no binary needed in the image)
     type: exec
     sleepSeconds: 5
 
@@ -936,8 +941,8 @@ router:
     labels: {}
     # -- Router service annotations
     annotations: {}
-    # -- Publish not-Ready pod addresses in the router headless Service (overrides `global.headlessService.publishNotReadyAddresses` when set)
-    # @default -- unset (uses `global.headlessService.publishNotReadyAddresses`, else follows the readiness health service)
+    # -- Publish not-Ready pod addresses in the router headless Service (wins over everything else, see `global.headlessService.publishNotReadyAddresses`)
+    # @default -- unset (`true` while the readiness probe queries `""`, else `global.headlessService.publishNotReadyAddresses`, else `false`)
     publishNotReadyAddresses:
     # -- Router service tcp port
     tcp_port: 80

@@ -77,7 +77,7 @@ spec:
           {{- $liveness := default (dict) .Values.router.livenessProbe }}
           {{- if eq (include "conduit-helm.probeEnabled" (dict "overrides" (list $readiness $.Values.global.probes.readiness))) "true" }}
           readinessProbe:
-            {{- include "conduit-helm.grpcProbe" (dict "port" (default .Values.global.config.grpc_port .Values.router.containerPort) "kind" "readiness" "enabled" $healthNames "overrides" (list $readiness $.Values.global.probes.readiness)) | nindent 12 }}
+            {{- include "conduit-helm.grpcProbe" (dict "port" (default .Values.global.config.grpc_port .Values.router.containerPort) "kind" "readiness" "enabled" $healthNames "functionalReadiness" true "overrides" (list $readiness $.Values.global.probes.readiness)) | nindent 12 }}
             initialDelaySeconds: {{ default $.Values.global.probes.readiness.initialDelaySeconds $readiness.initialDelaySeconds }}
             periodSeconds: {{ default $.Values.global.probes.readiness.periodSeconds $readiness.periodSeconds }}
             timeoutSeconds: {{ default $.Values.global.probes.readiness.timeoutSeconds $readiness.timeoutSeconds }}

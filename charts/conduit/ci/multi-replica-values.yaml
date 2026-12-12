@@ -2,8 +2,6 @@
 global:
   healthNames:
     enabled: true
-  headlessService:
-    publishNotReadyAddresses: false
   terminationGracePeriodSeconds: 40
 module-settings:
   replicas: 2

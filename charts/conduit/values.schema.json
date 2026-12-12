@@ -52,14 +52,11 @@
               }
             },
             "startup": {
-              "type": "object",
+              "type": ["object", "null"],
               "additionalProperties": true,
               "properties": {
-                "enabled": { "type": "boolean" },
-                "grpcService": { "type": ["string", "null"] },
-                "periodSeconds": { "type": "integer", "minimum": 1 },
-                "timeoutSeconds": { "type": "integer", "minimum": 1 },
-                "failureThreshold": { "type": "integer", "minimum": 1 }
+                "enabled": { "type": ["boolean", "null"] },
+                "grpcService": { "type": ["string", "null"] }
               }
             }
           }
@@ -82,10 +79,10 @@
     "install": {
       "type": "object",
       "additionalProperties": {
-        "type": "object",
+        "type": ["object", "null"],
         "additionalProperties": true,
         "properties": {
-          "enabled": { "type": "boolean" },
+          "enabled": {},
           "terminationGracePeriodSeconds": {
             "type": ["integer", "null"],
             "minimum": 0
@@ -101,7 +98,7 @@
             "type": ["object", "null"],
             "additionalProperties": true,
             "properties": {
-              "enabled": { "type": ["boolean", "null"] },
+              "enabled": { "type": ["boolean", "string", "null"] },
               "grpcService": { "type": ["string", "null"] }
             }
           },
@@ -109,7 +106,7 @@
             "type": ["object", "null"],
             "additionalProperties": true,
             "properties": {
-              "enabled": { "type": ["boolean", "null"] },
+              "enabled": { "type": ["boolean", "string", "null"] },
               "grpcService": { "type": ["string", "null"] }
             }
           },
@@ -117,14 +114,14 @@
             "type": ["object", "null"],
             "additionalProperties": true,
             "properties": {
-              "enabled": { "type": ["boolean", "null"] },
+              "enabled": { "type": ["boolean", "string", "null"] },
               "grpcService": { "type": ["string", "null"] }
             }
           },
           "healthNames": {
             "type": ["object", "null"],
             "additionalProperties": true,
-            "properties": { "enabled": { "type": ["boolean", "null"] } }
+            "properties": { "enabled": { "type": ["boolean", "string", "null"] } }
           }
         }
       }
@@ -421,7 +418,7 @@
         "password": { "type": "string" },
         "port": { "type": ["integer", "string"] },
         "existingSecret": { "type": "string" },
-        "config": { "type": ["string", "object"] },
+        "config": { "type": ["string", "object", "null"] },
         "existingConfigSecret": { "type": "string" },
         "existingConfigSecretKey": { "type": "string" }
       }
