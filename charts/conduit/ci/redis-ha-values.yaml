@@ -1,5 +1,4 @@
-# External Redis HA (Sentinel): the whole ioredis configuration is passed to core as REDIS_CONFIG.
-# The built-in Redis and the wait-for-redis init container are not rendered.
+# External Redis HA (Sentinel): the ioredis configuration is passed to core as REDIS_CONFIG.
 redis:
   enabled: false
 externalRedis:

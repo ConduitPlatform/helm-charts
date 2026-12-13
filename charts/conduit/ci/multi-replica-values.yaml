@@ -16,8 +16,6 @@ database:
 router:
   replicas: 2
   containerPort: 5001
-  service:
-    grpc_port: 5000
   # Kubernetes >= 1.30: native preStop sleep action
   preStop:
     type: sleep
@@ -27,11 +25,10 @@ install:
     enabled: true
     containerPort: 5002
     service:
-      tcp_port: 5000
       publishNotReadyAddresses: true
     startupProbe:
       failureThreshold: 120
-  # Health names are on by default; this module opts out (disabled path: probes query the functional state "")
+  # Opts out of the health names: probes query ""
   authorization:
     enabled: true
     healthNames:

@@ -427,10 +427,8 @@ Usage: include "conduit-helm.probeEnabled" (dict "overrides" (list $spec.readine
 {{- end -}}
 
 {{/*
-Whether the Conduit health names (`liveness`/`readiness`) are used: first boolean `enabled` found in the
-`healthNames` maps given (component, module-settings, global.healthNames; null and absent are the same), else true (the
-default: an empty or missing `healthNames` map means enabled; an explicit `false` at any level wins by precedence).
-Renders "true" or "false".
+Whether the `liveness`/`readiness` health names are used: the first boolean `enabled` in the `healthNames` maps given
+(component, module-settings, global), else true. Renders "true" or "false".
 Usage: include "conduit-helm.healthNamesEnabled" (dict "overrides" (list $spec.healthNames $moduleSettings.healthNames $.Values.global.healthNames))
 */}}
 {{- define "conduit-helm.healthNamesEnabled" -}}
@@ -438,12 +436,10 @@ Usage: include "conduit-helm.healthNamesEnabled" (dict "overrides" (list $spec.h
 {{- end -}}
 
 {{/*
-gRPC health service queried by a probe (renders "" for the empty, functional-state name). `kind` is readiness, liveness
-or startup. The first override map holding a string `grpcService` wins (the empty string is a valid value); null and
-absent are the same. Without one the name follows the health names switch (`enabled`, "true"/"false"): off queries "",
-on queries `readiness` (readiness probes) or `liveness` (liveness and startup probes). `functionalReadiness` (true) keeps
-the readiness default on "" even with the switch on, for a component whose `readiness` name turns SERVING before it can
-serve (the router).
+gRPC health service queried by a probe; renders "" for the functional state. `kind` is readiness, liveness or startup.
+The first override map with a string `grpcService` wins (the empty string counts). Otherwise the `enabled` switch
+("true"/"false") decides: off queries "", on queries `readiness` for readiness probes and `liveness` for the others.
+`functionalReadiness` keeps readiness on "" even when the switch is on (the router).
 Usage: include "conduit-helm.healthService" (dict "kind" "readiness" "enabled" "false" "overrides" (list $spec.readinessProbe $moduleSettings.readinessProbe $.Values.global.probes.readiness))
 */}}
 {{- define "conduit-helm.healthService" -}}
@@ -460,8 +456,7 @@ Usage: include "conduit-helm.healthService" (dict "kind" "readiness" "enabled" "
 {{- end -}}
 
 {{/*
-gRPC probe handler (`grpc:` block, to be piped through nindent); the `service` field is omitted for "" (see healthService).
-Optional `functionalReadiness` is passed to healthService.
+gRPC probe handler (to be piped through nindent); `service` is omitted when it is "". Takes the same arguments as healthService.
 Usage: include "conduit-helm.grpcProbe" (dict "port" 5000 "kind" "readiness" "enabled" "false" "overrides" (list $spec.readinessProbe $moduleSettings.readinessProbe $.Values.global.probes.readiness))
 */}}
 {{- define "conduit-helm.grpcProbe" -}}
@@ -474,16 +469,12 @@ grpc:
 {{- end -}}
 
 {{/*
-Body of a startupProbe (empty when no probe is rendered). The probe is passed through as given (`enabled` and
-`grpcService` are never rendered; `enabled: false` renders no probe); when it defines no handler (grpc, httpGet,
-tcpSocket or exec) the component's default handler (the one its readiness/liveness probes use) is added.
-Optional `defaults` (global.probes.startup): used instead when the given probe is empty, unless `defaults.enabled`
-is false and the probe does not set `enabled: true`. A probe that sets any field is never combined with the
-defaults, so existing user values render exactly as before.
-`grpcService` becomes the `service` of the chart's own grpc handler only: the default probe body (probe's own
-`grpcService`, else defaults', else the health names switch) or a user probe without handler (probe's own
-`grpcService`; else, only when `enabled` is "true", defaults' or `liveness`; with the switch off it queries "" as before).
-A user probe with its own handler is never given a service.
+Body of a startupProbe (empty when no probe is rendered). The probe is rendered as given, minus `enabled` and
+`grpcService`; `enabled: false` renders nothing. A probe without a handler (grpc, httpGet, tcpSocket, exec) gets the
+component's default one. `defaults` (global.probes.startup) replace an empty probe unless `defaults.enabled` is false and
+the probe does not set `enabled: true`; a probe that sets any field is never merged with them.
+`grpcService` is only added to the chart's own grpc handler: from the probe, else (default probe, or `enabled` "true")
+from `defaults`, else the health names switch.
 Usage:
   {{- with include "conduit-helm.startupProbe" (dict "probe" $probe "defaults" $.Values.global.probes.startup "enabled" "false" "handler" (dict "grpc" (dict "port" 5000))) }}
   startupProbe:
@@ -548,9 +539,8 @@ Empty means https when `tls` is non-empty and http otherwise.
 {{- .scheme | default (ternary "https" "http" (not (empty .tls))) -}}
 {{- end -}}
 
-
 {{/*
-First boolean `<key>` found in the override maps (in order), else the fallback; renders "true" or "false".
+First boolean `<key>` in the override maps (in order), else the fallback. Renders "true" or "false".
 Usage: include "conduit-helm.firstBool" (dict "key" "publishNotReadyAddresses" "overrides" (list $spec.service $moduleSettings.service) "fallback" $.Values.global.headlessService.publishNotReadyAddresses)
 */}}
 {{- define "conduit-helm.firstBool" -}}
@@ -567,12 +557,10 @@ Usage: include "conduit-helm.firstBool" (dict "key" "publishNotReadyAddresses" "
 {{- end -}}
 
 {{/*
-Value of `publishNotReadyAddresses` of a headless Service. Precedence: an explicit boolean in `service` (component,
-module-settings); `true` when the component's effective readiness health service is "" (the functional state: an
-inactive module reports NOT_SERVING there and must stay reachable so core can call its setConfig; a global value cannot
-unpublish it); an explicit global.headlessService.publishNotReadyAddresses (null and absent are the same); else
-`false` (the readiness health service is `readiness`: a pod is Ready once it registered and can take RPCs, even when
-the module is inactive). Optional `functionalReadiness` as for healthService. Renders "true" or "false".
+`publishNotReadyAddresses` of a headless Service. Precedence: an explicit boolean in `service` (component,
+module-settings); "true" when the readiness health service is "" (an inactive module reports NOT_SERVING there but
+core must still reach it for setConfig); an explicit global.headlessService.publishNotReadyAddresses; else "false".
+Takes `functionalReadiness` as for healthService.
 Usage: include "conduit-helm.publishNotReadyAddresses" (dict "root" $ "service" (list $spec.service $moduleSettings.service) "readiness" (list $spec.readinessProbe $moduleSettings.readinessProbe $.Values.global.probes.readiness) "health" (list $spec.healthNames $moduleSettings.healthNames $.Values.global.healthNames))
 */}}
 {{- define "conduit-helm.publishNotReadyAddresses" -}}
@@ -623,7 +611,7 @@ JSON of externalRedis.config (a map is serialised, a string must already be a JS
 {{- if kindIs "string" $c -}}
 {{- if $c -}}
 {{- $parsed := fromJson $c -}}
-{{- /* fromJson returns {"Error": "<message>"} instead of failing (Helm 3.8), and null for the JSON value null. A real object with an "Error" key is only a failure when it is that single key holding a JSON decoder message. */ -}}
+{{- /* fromJson returns {"Error": "<message>"} on bad input and null for JSON null; only a lone decoder message counts as invalid */ -}}
 {{- if or (eq (toJson $parsed) "null") (and (eq (len $parsed) 1) (hasKey $parsed "Error") (kindIs "string" (get $parsed "Error")) (regexMatch "^(invalid character|unexpected end of JSON input|unexpected |json: cannot unmarshal)" (get $parsed "Error"))) -}}
 {{- fail (printf "externalRedis.config is not a valid JSON object: %s" (ternary "null is not an object" (get $parsed "Error") (eq (toJson $parsed) "null"))) -}}
 {{- end -}}

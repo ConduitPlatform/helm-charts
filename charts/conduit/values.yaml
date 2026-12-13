@@ -32,29 +32,20 @@ global:
     metrics_port: 9100
     # -- Override for "conduit-helm.conduit.url"
     conduit_url: ""
-  # -- Conduit health names. Enabled by default: the gRPC probes query `readiness` (readiness probe) and `liveness`
-  # (liveness and startup probes) instead of the health service `""` (the functional state), and the headless Services
-  # stop publishing not-Ready addresses (see `headlessService`). Core, database and every module must run Conduit images
-  # that answer these names (a release that includes ConduitPlatform/Conduit#1715). Set `enabled: false` globally, or
-  # `healthNames.enabled: false` per component, for images that do not answer them: the probes then query `""` and the
-  # headless Services publish not-ready addresses. Precedence: `install.<module>` > `module-settings` > `global.healthNames`
-  # (core, database and router have their own). An explicit probe `grpcService` or `publishNotReadyAddresses` always wins
-  # over the switch. The router is the exception for its readiness probe: its `readiness` name turns SERVING when the router
-  # registers with core, before it has started HTTP and recovered its routes, so its readiness probe keeps querying `""`
-  # (SERVING once it can serve) with the switch on (set `router.readinessProbe.grpcService` to change that); its liveness
-  # and startup probes use `liveness`, and its headless Service keeps publishing not-ready addresses.
+  # -- Conduit health names: the gRPC probes query `readiness` (readiness) and `liveness` (liveness, startup) and the
+  # headless Services stop publishing not-Ready addresses. Core, database and every module must run images that answer
+  # these names; set `enabled: false` (globally or per component) to query `""` instead. Precedence: `install.<module>` >
+  # `module-settings` > `global.healthNames`. The router's readiness probe is the exception, see `router.healthNames`.
   healthNames:
-    # -- Use the `liveness`/`readiness` health names (probes and headless Services, see above); `false` restores the `""` probes for images that do not answer them
+    # -- Use the `liveness`/`readiness` health names
     enabled: true
-  # -- Global probe settings. The gRPC probes of core, database, router and every `install.*` module query the health
-  # service chosen by `healthNames` unless a probe sets `grpcService` (`install.<module>` > `module-settings` >
-  # `global.probes`; `""` is the functional state, unset or null follows the switch).
-  # The gRPC probes are native Kubernetes probes and need Kubernetes 1.24+.
+  # -- Global probe settings. The gRPC probes query the health service chosen by `healthNames` unless a probe sets
+  # `grpcService` (`""` is the functional state). They need Kubernetes 1.24+.
   probes:
     readiness:
       # -- Set to false to omit readiness probes everywhere (overridable per component with `readinessProbe.enabled`)
       enabled: true
-      # -- gRPC health service queried by the readiness probe. Unset (null) follows `healthNames`: `readiness` when enabled, `""` otherwise. `readiness` is SERVING once the module registered with core and can take RPCs (core: bootstrap and registry recovery finished), NOT_SERVING before that and while shutting down; it does not depend on the module being `active` or on its peers. `""` queries the functional state
+      # -- gRPC health service of the readiness probe. Unset follows `healthNames` (`readiness`, or `""` when disabled). `readiness` is SERVING once the module has registered with core and can take RPCs, whether or not it is `active`
       grpcService:
       initialDelaySeconds: 10
       periodSeconds: 5
@@ -64,32 +55,30 @@ global:
     liveness:
       # -- Set to false to omit liveness probes everywhere (overridable per component with `livenessProbe.enabled`)
       enabled: true
-      # -- gRPC health service queried by the liveness probe. Unset (null) follows `healthNames`: `liveness` when enabled, `""` otherwise. `liveness` is SERVING whenever the process answers gRPC, independent of core, peers or config
+      # -- gRPC health service of the liveness probe. Unset follows `healthNames` (`liveness`, or `""` when disabled)
       grpcService:
       initialDelaySeconds: 20
       periodSeconds: 10
       timeoutSeconds: 5
       successThreshold: 1
       failureThreshold: 5
-    # -- Default startup probe of core, database, router and the `install.*` modules (gRPC). It is used when the
-    # component's own `startupProbe` is empty (`install.<module>.startupProbe` merged over `module-settings.startupProbe`
-    # for modules); a component probe that sets any field is rendered as given and is never combined with these defaults,
-    # so existing `startupProbe` values behave as before. Liveness and readiness probes only start once it succeeds, so the
-    # defaults tolerate 60 x 5s = 5 minutes of startup (modules wait for core, core waits for Redis and recovery).
-    # Disable it everywhere with `enabled: false`, per component with `startupProbe: {enabled: false}`, or re-enable it for
-    # one component with `startupProbe: {enabled: true}`. Admin, redis and mongodb are not affected.
+    # -- Default startup probe of core, database, router and the `install.*` modules. Used when the component's own
+    # `startupProbe` is empty; a probe that sets any field is rendered as given. 60 x 5s allows 5 minutes of startup.
+    # Disable it here, or per component with `startupProbe: {enabled: false}`. Admin, redis and mongodb are not affected.
     startup:
       enabled: true
-      # -- gRPC health service queried by the default startup probe. Unset (null) follows `healthNames`: `liveness` when enabled, `""` otherwise. A component `startupProbe.grpcService` overrides it. It is added to the chart's own grpc handler only (the default probe, or a component probe without handler), never to a component probe that brings its own handler
+      # -- gRPC health service of the default startup probe. Unset follows `healthNames` (`liveness`, or `""` when disabled). Only applied to the chart's own grpc handler
       grpcService:
       periodSeconds: 5
       timeoutSeconds: 5
       failureThreshold: 60
   # -- Headless Services (`<component>-headless`, used for gRPC service discovery by core and modules)
   headlessService:
-    # -- Publish the addresses of pods that are not Ready in the headless Services of core, database, router and the `install.*` modules. Precedence per component: its own `service.publishNotReadyAddresses` (`install.<module>`, `module-settings`, `core`, `database`, `router`), then `true` whenever the component's readiness probe queries `""` (an inactive module reports NOT_SERVING there and must stay reachable so core can call its `setConfig`; this global value cannot unpublish such a component, the router included), then this value, then `false`. With the `readiness` name a pod is Ready once it registered and can take RPCs, independent of `active`; not-ready pods are only starting, shutting-down or crash-looping ones, which gRPC clients must not resolve
+    # -- Publish not-Ready addresses in the headless Services. Precedence: the component's own
+    # `service.publishNotReadyAddresses`, then `true` when its readiness probe queries `""` (an inactive module reports
+    # NOT_SERVING there but core must still reach it to call `setConfig`), then this value, then `false`
     publishNotReadyAddresses:
-  # -- Pod `terminationGracePeriodSeconds` of core, database, router and the `install.*` modules (overridable per component with `terminationGracePeriodSeconds`; 0 is honoured). The app drains for ~5s (`SHUTDOWN_DRAIN_MS`) and closes its gRPC server within `SHUTDOWN_TIMEOUT_MS` (15s), so 30 leaves room for the router `preStop` sleep. Raise it if you raise those variables
+  # -- Pod `terminationGracePeriodSeconds` of core, database, router and the `install.*` modules (overridable per component). Must exceed the app's ~5s drain (`SHUTDOWN_DRAIN_MS`) plus its 15s shutdown timeout (`SHUTDOWN_TIMEOUT_MS`) and the router `preStop` sleep
   terminationGracePeriodSeconds: 30
   secret:
     # -- Use this Secret instead of creating one. Must contain MASTER_KEY and, if grpc_enable, GRPC_KEY.
@@ -240,11 +229,7 @@ module-settings:
   # -- Extra annotations
   annotations: {}
 
-  # -- Number of pods to run. Replicas of a module share one registered address (the headless Service name): core
-  # tracks the module, not individual pods, and gRPC clients round-robin across the Ready pods that DNS returns.
-  # A module is considered serving while at least one replica answers. Added replicas are picked up when clients
-  # recycle their connections (modules close them after `GRPC_MAX_CONNECTION_AGE_MS`, 5 minutes by default; set it
-  # with `env`), removed or not-Ready ones drop out of DNS
+  # -- Number of pods to run. Replicas share one registered address (the headless Service name)
   replicas: 1
 
   # -- Labels
@@ -322,10 +307,10 @@ module-settings:
     labels: {}
     # -- Service annotations
     annotations: {}
-    # -- Service tcp port (ClusterIP Service). Modules register the headless Service name with the container port (`containerPort`), not this port, because headless Services bypass port mapping
+    # -- Service tcp port (ClusterIP Service only: modules register the headless Service on `containerPort`)
     tcp_port: 5000
-    # -- Publish not-Ready pod addresses in the headless Service of install.* modules (wins over everything else, see `global.headlessService.publishNotReadyAddresses`)
-    # @default -- unset (`true` while the readiness probe queries `""`, else `global.headlessService.publishNotReadyAddresses`, else `false`)
+    # -- Publish not-Ready pod addresses in the headless Service of install.* modules; overrides `global.headlessService.publishNotReadyAddresses`
+    # @default -- unset (see `global.headlessService.publishNotReadyAddresses`)
     publishNotReadyAddresses:
 
   # -- Metrics service configuration
@@ -504,7 +489,7 @@ core:
   # -- Extra annotations
   annotations: {}
 
-  # -- Number of Core pods to run. Core replicas share the Redis-backed registry and state; they reconcile with Redis periodically and a module re-registers whenever its connection to core is re-established. Modules reach core through the headless Service, so they round-robin across Ready core pods
+  # -- Number of Core pods to run. Replicas share the Redis-backed registry
   replicas: 1
 
   # -- Labels to be added to core pods
@@ -559,7 +544,7 @@ core:
   # -- Configure for the container port
   containerPort: 5000
 
-  # -- Built-in wait-for-redis init container. Rendered only when externalRedis.host is empty and Redis is not configured through `externalRedis.config`/`externalRedis.existingConfigSecret`.
+  # -- Built-in wait-for-redis init container. Rendered only when `externalRedis.host`, `externalRedis.config` and `externalRedis.existingConfigSecret` are all unset.
   # Uses multi-arch busybox (`nc -z`) so core can schedule on arm64 after affinity/tolerations.
   waitForRedis:
     image:
@@ -605,12 +590,12 @@ core:
     labels: {}
     # -- Core service annotations
     annotations: {}
-    # -- Publish not-Ready pod addresses in the core headless Service (wins over everything else, see `global.headlessService.publishNotReadyAddresses`)
-    # @default -- unset (`true` while the readiness probe queries `""`, else `global.headlessService.publishNotReadyAddresses`, else `false`)
+    # -- Publish not-Ready pod addresses in the core headless Service; overrides `global.headlessService.publishNotReadyAddresses`
+    # @default -- unset (see `global.headlessService.publishNotReadyAddresses`)
     publishNotReadyAddresses:
     # -- Core service tcp port
     tcp_port: 80
-    # -- Core service grpc port (ClusterIP Service only; modules reach core through the headless Service on the container port, `core.containerPort`)
+    # -- Core service grpc port (ClusterIP Service only: modules reach core on `core.containerPort`)
     grpc_port: 5000
     # -- Core service socket port
     socket_port: 3001
@@ -705,7 +690,7 @@ database:
   # -- Extra annotations
   annotations: {}
 
-  # -- Number of Database pods to run. Replicas share one registered address (the headless Service name) and clients round-robin across the Ready pods; migrations and schema sync run idempotently under a distributed lock on every start. New replicas are picked up when clients recycle their connections (`GRPC_MAX_CONNECTION_AGE_MS`, 5 minutes by default)
+  # -- Number of Database pods to run. Replicas share one registered address (the headless Service name)
   replicas: 1
 
   # -- Labels to be added to database pods
@@ -794,10 +779,10 @@ database:
     labels: {}
     # -- Database service annotations
     annotations: {}
-    # -- Database service tcp port (ClusterIP Service). The module registers the headless Service name with the container port (`database.containerPort`), not this port
+    # -- Database service tcp port (ClusterIP Service only: registered on `database.containerPort`)
     tcp_port: 5000
-    # -- Publish not-Ready pod addresses in the database headless Service (wins over everything else, see `global.headlessService.publishNotReadyAddresses`)
-    # @default -- unset (`true` while the readiness probe queries `""`, else `global.headlessService.publishNotReadyAddresses`, else `false`)
+    # -- Publish not-Ready pod addresses in the database headless Service; overrides `global.headlessService.publishNotReadyAddresses`
+    # @default -- unset (see `global.headlessService.publishNotReadyAddresses`)
     publishNotReadyAddresses:
 
   # -- Database metrics service configuration
@@ -844,7 +829,7 @@ router:
   # -- Extra annotations
   annotations: {}
 
-  # -- Number of Router pods to run. Replicas share one registered address (the headless Service name) for core-to-router gRPC, client HTTP/WebSocket traffic is balanced by the Service/Ingress across the Ready pods. New replicas are picked up by gRPC clients when they recycle their connections (`GRPC_MAX_CONNECTION_AGE_MS`, 5 minutes by default)
+  # -- Number of Router pods to run. Replicas share one registered address (the headless Service name) for core-to-router gRPC
   replicas: 1
 
   # -- Labels to be added to router pods
@@ -872,7 +857,7 @@ router:
   # -- Pod terminationGracePeriodSeconds (overrides `global.terminationGracePeriodSeconds` when set)
   # @default -- unset (uses `global.terminationGracePeriodSeconds`)
   terminationGracePeriodSeconds:
-  # -- Use the `liveness`/`readiness` health names for router. See `global.healthNames`. The router's readiness probe still queries `""` (see `global.healthNames`)
+  # -- Use the `liveness`/`readiness` health names for router. Its readiness probe still queries `""`, because the `readiness` name turns SERVING before HTTP is up and routes are recovered (set `router.readinessProbe.grpcService` to change that)
   # @default -- unset (uses `global.healthNames`)
   healthNames: {}
 
@@ -887,10 +872,10 @@ router:
     digest: ""
     imagePullPolicy: ""
 
-  # -- Delay SIGTERM so the router is removed from the Service/Ingress endpoints before it starts shutting down (it serves client HTTP/WebSocket traffic). The default runs `sleep` (present in the Alpine based Conduit images; use `type: sleep` on Kubernetes 1.30+ for the native action, which needs no binary in the image, or `enabled: false` for images without `sleep`). Keep `sleepSeconds` + the app drain (5s) + shutdown timeout (15s) below `terminationGracePeriodSeconds`
+  # -- Sleep before SIGTERM so the router leaves the Service/Ingress endpoints first. `exec` needs `sleep` in the image; `type: sleep` uses the native action (Kubernetes 1.30+). `sleepSeconds` + the app drain (5s) + shutdown timeout (15s) must stay below `terminationGracePeriodSeconds`
   preStop:
     enabled: true
-    # -- `exec` runs `sleep <sleepSeconds>` in the container (needs `sleep` in the image); `sleep` uses the native `preStop.sleep` action (Kubernetes 1.30+, no binary needed in the image)
+    # -- `exec` or `sleep`
     type: exec
     sleepSeconds: 5
 
@@ -940,12 +925,12 @@ router:
     labels: {}
     # -- Router service annotations
     annotations: {}
-    # -- Publish not-Ready pod addresses in the router headless Service (wins over everything else, see `global.headlessService.publishNotReadyAddresses`)
-    # @default -- unset (`true` while the readiness probe queries `""`, else `global.headlessService.publishNotReadyAddresses`, else `false`)
+    # -- Publish not-Ready pod addresses in the router headless Service; overrides `global.headlessService.publishNotReadyAddresses`
+    # @default -- unset (see `global.headlessService.publishNotReadyAddresses`)
     publishNotReadyAddresses:
     # -- Router service tcp port
     tcp_port: 80
-    # -- Router service grpc port (ClusterIP Service only; the module registers the headless Service name with the container port, `router.containerPort`)
+    # -- Router service grpc port (ClusterIP Service only: registered on `router.containerPort`)
     grpc_port: 5000
     # -- Router service socket port
     socket_port: 3001
@@ -1146,11 +1131,14 @@ externalRedis:
   existingSecret: ""
   # -- External Redis Secret annotations
   secretAnnotations: {}
-  # -- Full Redis client configuration, rendered as the `REDIS_CONFIG` environment variable of core (JSON, passed to ioredis; core hands the same configuration to the modules). Either a map (preferred) or a JSON string (Helm prints a coalesce warning for string values over the `{}` default; it is harmless). Use it for Redis HA with Sentinel, e.g. `{"sentinels":[{"host":"redis-ha.example.svc","port":26379}],"name":"mymaster","password":"..."}`; `{"nodes":[...],"options":{...}}` selects Redis Cluster. When set, `host`, `port`, `password` (and `REDIS_DB`/`REDIS_USERNAME`) are ignored by the app, the wait-for-redis init container is not rendered, and `redis.enabled` must be false. Do not put passwords here: use `existingConfigSecret`
+  # -- Full ioredis configuration, rendered as the `REDIS_CONFIG` env of core (a map, or a JSON string). Use it for Redis HA,
+  # e.g. Sentinel `{"sentinels":[{"host":"redis-ha.example.svc","port":26379}],"name":"mymaster"}`, or Redis Cluster
+  # `{"nodes":[...],"options":{...}}`. When set, `host`, `port` and `password` are ignored, the wait-for-redis init
+  # container is not rendered and `redis.enabled` must be false. Keep passwords out of here: use `existingConfigSecret`
   config: {}
-  # -- Name of an existing Secret holding the `REDIS_CONFIG` JSON (key `existingConfigSecretKey`). Takes precedence over `config`; keeps Sentinel/Redis passwords out of the values
+  # -- Existing Secret holding the `REDIS_CONFIG` JSON under `existingConfigSecretKey`; takes precedence over `config`
   existingConfigSecret: ""
-  # -- Key of `existingConfigSecret` that holds the JSON
+  # -- Key of `existingConfigSecret` holding the JSON
   existingConfigSecretKey: redis-config
 
 # -- Default Mongo module
@@ -1338,9 +1326,7 @@ prometheus:
 externalPrometheus:
   url: ""
 
-# -- Horizontal Pod Autoscaler global defaults. Scaling a module (or core/router/database) means more replicas behind one
-# registered address: clients round-robin across the Ready pods and pick up new ones when they recycle their connections
-# (within `GRPC_MAX_CONNECTION_AGE_MS`, 5 minutes by default); scale-in pods leave DNS once not Ready and drain for ~5s on SIGTERM.
+# -- Horizontal Pod Autoscaler global defaults. Scaled replicas behave as described under `replicas`
 hpa:
   enabled: false
   minReplicas: 1
