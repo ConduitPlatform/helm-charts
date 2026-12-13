@@ -428,12 +428,13 @@ Usage: include "conduit-helm.probeEnabled" (dict "overrides" (list $spec.readine
 
 {{/*
 Whether the Conduit health names (`liveness`/`readiness`) are used: first boolean `enabled` found in the
-`healthNames` maps given (component, module-settings, global.healthNames; null and absent are the same), else false.
+`healthNames` maps given (component, module-settings, global.healthNames; null and absent are the same), else true (the
+default: an empty or missing `healthNames` map means enabled; an explicit `false` at any level wins by precedence).
 Renders "true" or "false".
 Usage: include "conduit-helm.healthNamesEnabled" (dict "overrides" (list $spec.healthNames $moduleSettings.healthNames $.Values.global.healthNames))
 */}}
 {{- define "conduit-helm.healthNamesEnabled" -}}
-{{- include "conduit-helm.firstBool" (dict "key" "enabled" "overrides" .overrides "fallback" false) -}}
+{{- include "conduit-helm.firstBool" (dict "key" "enabled" "overrides" .overrides "fallback" true) -}}
 {{- end -}}
 
 {{/*

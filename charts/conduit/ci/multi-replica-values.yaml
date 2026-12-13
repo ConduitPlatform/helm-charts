@@ -1,7 +1,5 @@
 # Multi-replica deployment and the service discovery / graceful termination options.
 global:
-  healthNames:
-    enabled: true
   terminationGracePeriodSeconds: 40
 module-settings:
   replicas: 2
@@ -33,7 +31,7 @@ install:
       publishNotReadyAddresses: true
     startupProbe:
       failureThreshold: 120
-  # An image that predates the `liveness`/`readiness` health names: probe the functional state
+  # Health names are on by default; this module opts out (disabled path: probes query the functional state "")
   authorization:
     enabled: true
     healthNames:

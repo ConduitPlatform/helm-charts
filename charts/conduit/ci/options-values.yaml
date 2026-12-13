@@ -2,6 +2,9 @@
 # resources, ingress scheme and bundled Redis / MongoDB tuning.
 global:
   priorityClassName: workload-default
+  # Exercises the disabled health names path (probes query "", headless Services publish not-ready addresses)
+  healthNames:
+    enabled: false
   probes:
     liveness:
       enabled: false

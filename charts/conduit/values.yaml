@@ -32,21 +32,20 @@ global:
     metrics_port: 9100
     # -- Override for "conduit-helm.conduit.url"
     conduit_url: ""
-  # -- Conduit health names. The gRPC probes query the health service `""` (the functional state) by default; with
-  # `enabled: true` they query `readiness` (readiness probe) and `liveness` (liveness and startup probes) instead, and the
-  # headless Services stop publishing not-Ready addresses (see `headlessService`). This REQUIRES Conduit images that
-  # include the `liveness`/`readiness` names, core and every module (a Conduit release newer than v0.16.17 that includes
-  # them): older images answer SERVICE_UNKNOWN, which makes a gRPC probe fail. It will become the default in the chart
-  # release that bumps `appVersion`. Overridable per component with `healthNames.enabled`
-  # (`install.<module>` > `module-settings` > `global.healthNames`; core, database and router have their own).
-  # An explicit probe `grpcService` or `publishNotReadyAddresses` always wins over the switch. The router is the exception
-  # for its readiness probe: its `readiness` name turns SERVING when the router registers with core, before it has started
-  # HTTP and recovered its routes, so its readiness probe keeps querying `""` (SERVING once it can serve) with the switch
-  # on (set `router.readinessProbe.grpcService` to change that); its liveness and startup probes use `liveness`, and its
-  # headless Service keeps publishing not-ready addresses.
+  # -- Conduit health names. Enabled by default: the gRPC probes query `readiness` (readiness probe) and `liveness`
+  # (liveness and startup probes) instead of the health service `""` (the functional state), and the headless Services
+  # stop publishing not-Ready addresses (see `headlessService`). Core, database and every module must run Conduit images
+  # that answer these names (a release that includes ConduitPlatform/Conduit#1715). Set `enabled: false` globally, or
+  # `healthNames.enabled: false` per component, for images that do not answer them: the probes then query `""` and the
+  # headless Services publish not-ready addresses. Precedence: `install.<module>` > `module-settings` > `global.healthNames`
+  # (core, database and router have their own). An explicit probe `grpcService` or `publishNotReadyAddresses` always wins
+  # over the switch. The router is the exception for its readiness probe: its `readiness` name turns SERVING when the router
+  # registers with core, before it has started HTTP and recovered its routes, so its readiness probe keeps querying `""`
+  # (SERVING once it can serve) with the switch on (set `router.readinessProbe.grpcService` to change that); its liveness
+  # and startup probes use `liveness`, and its headless Service keeps publishing not-ready addresses.
   healthNames:
-    # -- Use the `liveness`/`readiness` health names (needs images that include them)
-    enabled: false
+    # -- Use the `liveness`/`readiness` health names (probes and headless Services, see above); `false` restores the `""` probes for images that do not answer them
+    enabled: true
   # -- Global probe settings. The gRPC probes of core, database, router and every `install.*` module query the health
   # service chosen by `healthNames` unless a probe sets `grpcService` (`install.<module>` > `module-settings` >
   # `global.probes`; `""` is the functional state, unset or null follows the switch).
@@ -273,7 +272,7 @@ module-settings:
   # -- Pod terminationGracePeriodSeconds for install.* modules (overrides `global.terminationGracePeriodSeconds` when set)
   # @default -- unset (uses `global.terminationGracePeriodSeconds`)
   terminationGracePeriodSeconds:
-  # -- Use the `liveness`/`readiness` health names for install.* modules (`install.<module>.healthNames` > this > `global.healthNames`). Needs images that include them (see `global.healthNames`)
+  # -- Use the `liveness`/`readiness` health names for install.* modules (`install.<module>.healthNames` > this > `global.healthNames`). See `global.healthNames`
   # @default -- unset (uses `global.healthNames`)
   healthNames: {}
 
@@ -533,7 +532,7 @@ core:
   # -- Pod terminationGracePeriodSeconds (overrides `global.terminationGracePeriodSeconds` when set)
   # @default -- unset (uses `global.terminationGracePeriodSeconds`)
   terminationGracePeriodSeconds:
-  # -- Use the `liveness`/`readiness` health names for core. Needs images that include them (see `global.healthNames`)
+  # -- Use the `liveness`/`readiness` health names for core. See `global.healthNames`
   # @default -- unset (uses `global.healthNames`)
   healthNames: {}
 
@@ -734,7 +733,7 @@ database:
   # -- Pod terminationGracePeriodSeconds (overrides `global.terminationGracePeriodSeconds` when set)
   # @default -- unset (uses `global.terminationGracePeriodSeconds`)
   terminationGracePeriodSeconds:
-  # -- Use the `liveness`/`readiness` health names for database. Needs images that include them (see `global.healthNames`)
+  # -- Use the `liveness`/`readiness` health names for database. See `global.healthNames`
   # @default -- unset (uses `global.healthNames`)
   healthNames: {}
 
@@ -873,7 +872,7 @@ router:
   # -- Pod terminationGracePeriodSeconds (overrides `global.terminationGracePeriodSeconds` when set)
   # @default -- unset (uses `global.terminationGracePeriodSeconds`)
   terminationGracePeriodSeconds:
-  # -- Use the `liveness`/`readiness` health names for router. Needs images that include them (see `global.healthNames`). The router's readiness probe still queries `""` (see `global.healthNames`)
+  # -- Use the `liveness`/`readiness` health names for router. See `global.healthNames`. The router's readiness probe still queries `""` (see `global.healthNames`)
   # @default -- unset (uses `global.healthNames`)
   healthNames: {}
 

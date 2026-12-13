@@ -1,4 +1,4 @@
-{{- $health := default dict .Values.global.healthNames -}}
+{{- $health := include "conduit-helm.healthNamesEnabled" (dict "overrides" (list .Values.global.healthNames)) -}}
 Conduit is deployed.
 
 Admin UI (default login admin / admin):
@@ -10,8 +10,8 @@ Loki: loki.setup or externalLoki.url. Prometheus: prometheus.setup or externalPr
 
 install.embeddings.enabled deploys the embeddings workload only. Requires global.secret.grpc_enable.
 
-{{ if $health.enabled -}}
-Health names: the probes query the gRPC health service "liveness" (liveness and startup) and "readiness" (readiness) and the headless Services stop publishing not-ready addresses; the router's readiness probe still queries "". This needs Conduit images that include the names (core and every module, a release newer than v0.16.17); with older images the probes fail with SERVICE_UNKNOWN. Per component: healthNames.enabled.
+{{ if eq $health "true" -}}
+Health names: the probes query the gRPC health service "liveness" (liveness and startup) and "readiness" (readiness) and the headless Services stop publishing not-ready addresses; the router's readiness probe still queries "". Conduit images must answer these names (core and every module); images that do not make the probes fail with SERVICE_UNKNOWN. Per component: healthNames.enabled.
 {{ else -}}
-Health names: the probes query the gRPC health service "" (legacy) and the headless Services publish not-ready addresses. Set global.healthNames.enabled=true (per component: healthNames.enabled) to use the liveness/readiness names; it needs Conduit images that include them (core and every module, a release newer than v0.16.17) and will become the default in the chart release that bumps appVersion.
+Health names: the probes query the gRPC health service "" (legacy) and the headless Services publish not-ready addresses. This is the legacy behaviour, selected by global.healthNames.enabled=false (or healthNames.enabled=false on every component); the chart default is to use the liveness/readiness names.
 {{ end -}}
