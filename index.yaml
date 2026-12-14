@@ -3,6 +3,37 @@ entries:
   conduit:
   - apiVersion: v2
     appVersion: v0.16.17
+    created: "2026-12-14T08:42:39.112474279Z"
+    dependencies:
+    - condition: loki.setup
+      name: loki
+      repository: https://grafana.github.io/helm-charts
+      version: 6.55.0
+    - condition: prometheus.setup
+      name: prometheus
+      repository: https://prometheus-community.github.io/helm-charts
+      version: 27.6.0
+    description: Conduit backend platform – full stack micro-services Helm chart.
+    digest: 02b82556f75c6688a31572c941aee539b6d8bd734e6d48892b5edc4002f1f3b9
+    home: https://getconduit.dev
+    icon: https://raw.githubusercontent.com/ConduitPlatform/conduit/main/docs/logo.png
+    keywords:
+    - conduit
+    - backend
+    - microservices
+    maintainers:
+    - email: hello@getconduit.dev
+      name: Conduit Platform
+      url: https://github.com/ConduitPlatform
+    name: conduit
+    sources:
+    - https://github.com/ConduitPlatform/conduit
+    type: application
+    urls:
+    - https://github.com/ConduitPlatform/helm-charts/releases/download/conduit-0.3.0/conduit-0.3.0.tgz
+    version: 0.3.0
+  - apiVersion: v2
+    appVersion: v0.16.17
     created: "2026-12-07T10:29:49.57161169Z"
     dependencies:
     - condition: loki.setup
@@ -796,4 +827,4 @@ entries:
     urls:
     - https://github.com/ConduitPlatform/helm-charts/releases/download/conduit-0.1.0/conduit-0.1.0.tgz
     version: 0.1.0
-generated: "2026-12-07T10:29:49.571986581Z"
+generated: "2026-12-14T08:42:39.112699817Z"
