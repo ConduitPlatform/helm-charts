@@ -418,9 +418,11 @@ Usage: include "conduit-helm.probeEnabled" (dict "overrides" (list $spec.readine
 {{- $result := "true" -}}
 {{- $found := false -}}
 {{- range $o := .overrides -}}
-{{- if and (not $found) (kindIs "map" $o) (kindIs "bool" $o.enabled) -}}
+{{- if and (not $found) (kindIs "map" $o) -}}
+{{- if kindIs "bool" $o.enabled -}}
 {{- $found = true -}}
 {{- $result = ternary "true" "false" $o.enabled -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}
 {{- $result -}}
@@ -447,9 +449,11 @@ Usage: include "conduit-helm.healthService" (dict "kind" "readiness" "enabled" "
 {{- if and (eq .enabled "true") (not (and .functionalReadiness (eq .kind "readiness"))) -}}{{- $service = ternary "readiness" "liveness" (eq .kind "readiness") -}}{{- end -}}
 {{- $found := false -}}
 {{- range $o := .overrides -}}
-{{- if and (not $found) (kindIs "map" $o) (kindIs "string" $o.grpcService) -}}
+{{- if and (not $found) (kindIs "map" $o) -}}
+{{- if kindIs "string" $o.grpcService -}}
 {{- $found = true -}}
 {{- $service = $o.grpcService -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}
 {{- $service -}}
@@ -548,9 +552,11 @@ Usage: include "conduit-helm.firstBool" (dict "key" "publishNotReadyAddresses" "
 {{- $found := false -}}
 {{- $key := .key -}}
 {{- range $o := .overrides -}}
-{{- if and (not $found) (kindIs "map" $o) (kindIs "bool" (index $o $key)) -}}
+{{- if and (not $found) (kindIs "map" $o) -}}
+{{- if kindIs "bool" (index $o $key) -}}
 {{- $found = true -}}
 {{- $result = ternary "true" "false" (index $o $key) -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}
 {{- $result -}}
@@ -568,7 +574,9 @@ Usage: include "conduit-helm.publishNotReadyAddresses" (dict "root" $ "service" 
 {{- $headless := default dict $global.headlessService -}}
 {{- $result := "" -}}
 {{- range $o := .service -}}
-{{- if and (not $result) (kindIs "map" $o) (kindIs "bool" $o.publishNotReadyAddresses) -}}{{- $result = ternary "true" "false" $o.publishNotReadyAddresses -}}{{- end -}}
+{{- if and (not $result) (kindIs "map" $o) -}}
+{{- if kindIs "bool" $o.publishNotReadyAddresses -}}{{- $result = ternary "true" "false" $o.publishNotReadyAddresses -}}{{- end -}}
+{{- end -}}
 {{- end -}}
 {{- if not $result -}}
 {{- $enabled := include "conduit-helm.healthNamesEnabled" (dict "overrides" .health) -}}
@@ -591,9 +599,11 @@ Usage: include "conduit-helm.terminationGracePeriodSeconds" (dict "root" $ "comp
 {{- $result := 30 -}}
 {{- $found := false -}}
 {{- range $o := list (default dict .component) (default dict .moduleSettings) (default dict .root.Values.global) -}}
-{{- if and (not $found) (kindIs "map" $o) (not (kindIs "invalid" (index $o "terminationGracePeriodSeconds"))) -}}
+{{- if and (not $found) (kindIs "map" $o) -}}
+{{- if not (kindIs "invalid" (index $o "terminationGracePeriodSeconds")) -}}
 {{- $found = true -}}
 {{- $result = int (index $o "terminationGracePeriodSeconds") -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}
 {{- $result -}}
