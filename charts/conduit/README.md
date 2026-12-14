@@ -1,6 +1,6 @@
 # Conduit
 
-![Version: 0.2.15](https://img.shields.io/badge/Version-0.2.15-informational?style=flat-square)  ![Type: application](https://img.shields.io/badge/Type-application-informational?style=flat-square)  ![AppVersion: v0.16.17](https://img.shields.io/badge/AppVersion-v0.16.17-informational?style=flat-square)
+![Version: 0.3.0](https://img.shields.io/badge/Version-0.3.0-informational?style=flat-square)  ![Type: application](https://img.shields.io/badge/Type-application-informational?style=flat-square)  ![AppVersion: v0.16.17](https://img.shields.io/badge/AppVersion-v0.16.17-informational?style=flat-square)
 
 Conduit is a NodeJS-based Self-Hosted backend, that aims to cut down development times by providing ready-made modules that offer common functionality out of the box, and allowing maximum flexibility to add custom functionality.
 
@@ -75,6 +75,8 @@ a) Default Redis image. Set `.Values.redis.enabled` to `true`, for this option.
 
 b) External Redis. Set the `.Values.externalRedis.host` and the related values (port, password etc), for this option.
 
+c) External Redis with a full client configuration (Redis HA with Sentinel, Redis Cluster). Set `redis.enabled: false` and `externalRedis.config` (or `externalRedis.existingConfigSecret`), see [Redis HA (Sentinel)](#redis-ha-sentinel).
+
 2. Database (required)
 
 a) Default Mongo image. Set `.Values.mongodb.enabled` to `true`, for this option.
@@ -102,6 +104,68 @@ Set `install.embeddings.enabled=true` only after `conduitplatform/embeddings` ex
 Requires `global.secret.grpc_enable=true` (`GRPC_KEY`). The chart rejects `install.embeddings.enabled=true` when gRPC secrets are disabled.
 
 Deploy the workload with module-config workers still disabled, then enable workers after the pod is running. `install.embeddings.enabled: false` removes the Deployment/Service; vector fields, indexes, embedding configs, and Redis queue state are retained.
+
+## Redis HA (Sentinel)
+
+`externalRedis.host`/`port`/`password` describe a single Redis server. For a Sentinel setup (for example the `redis-ha` chart) or Redis Cluster, set `externalRedis.config`: it is rendered as the `REDIS_CONFIG` environment variable of core (JSON, passed to ioredis; core hands the same configuration to the modules). The built-in Redis (`redis.enabled`) must be disabled and the `wait-for-redis` init container is not rendered, because there is no single service to wait for.
+
+```yaml
+redis:
+  enabled: false
+externalRedis:
+  config:
+    sentinels:
+      - host: redis-ha-announce-0.redis.svc.cluster.local
+        port: 26379
+      - host: redis-ha-announce-1.redis.svc.cluster.local
+        port: 26379
+      - host: redis-ha-announce-2.redis.svc.cluster.local
+        port: 26379
+    name: mymaster
+```
+
+Keep passwords out of the values: put the whole JSON in a Secret and reference it (the Secret must exist in the release namespace; `existingConfigSecret` takes precedence over `config`):
+
+```console
+kubectl create secret generic conduit-redis-config \
+  --from-literal=redis-config='{"sentinels":[{"host":"redis-ha-announce-0.redis.svc.cluster.local","port":26379}],"name":"mymaster","password":"<redis password>","sentinelPassword":"<sentinel password>"}'
+```
+
+```yaml
+redis:
+  enabled: false
+externalRedis:
+  existingConfigSecret: conduit-redis-config
+  # existingConfigSecretKey: redis-config
+```
+
+Notes:
+
+- When `REDIS_CONFIG` is set the application ignores `REDIS_HOST`, `REDIS_PORT`, `REDIS_PASSWORD`, `REDIS_USERNAME` and `REDIS_DB`, so the chart does not render them (`externalRedis.host`, `port`, `password` and `existingSecret` have no effect then). Put credentials and the database index inside the configuration (Redis Cluster: `{"nodes":[...],"options":{...}}`).
+- `externalRedis.config` may also be a JSON string (it must be a JSON object; the chart fails the render otherwise). A map is preferred, a string over the default `{}` makes Helm print a harmless coalesce warning.
+- A Sentinel failover drops connections for a few seconds: pub/sub messages published in that gap are lost and the last writes before the failover can be lost. Conduit repairs its state periodically (core reconciles its registry with Redis, modules re-register), but this is not a zero-loss setup.
+
+## Service discovery, replicas and graceful termination
+
+The default probes query the gRPC health names `liveness` and `readiness`, so core, database, router and every module must run Conduit images that answer them (a release that includes ConduitPlatform/Conduit#1715); other images fail the probes with `SERVICE_UNKNOWN`. One value, `global.healthNames.enabled` (default `true`), controls the names, the headless Service behaviour and the default startup probe described below. It can be set per component (`healthNames.enabled` on `core`, `database`, `router`, `module-settings` and `install.<module>`; precedence `install.<module>` > `module-settings` > `global.healthNames`). Set it to `false` for images that do not answer the names: the probes then query `""` and the headless Services publish not-ready addresses.
+
+- Health names: `liveness` is SERVING whenever the process answers gRPC. `readiness` is SERVING once the module has registered with core and can take RPCs (core: bootstrap and registry recovery finished), and NOT_SERVING before that and while shutting down; it does not depend on the module being `active` or on its peers, because core calls an inactive module's `setConfig` to reconfigure it. The empty name (functional state) is what core polls. With the switch on, the readiness probe queries `readiness`, the liveness and default startup probes query `liveness` and `publishNotReadyAddresses` defaults to `false`. The router's readiness probe is the exception: its `readiness` name turns SERVING when it registers with core, before HTTP is up and routes are recovered, so it keeps querying `""`; its liveness and startup probes use `liveness` and its headless Service keeps publishing not-ready addresses. An explicit `grpcService` on a probe (`global.probes.<probe>`, a component, `module-settings` or `install.<module>`; `""` included, `null` counts as unset) or an explicit `publishNotReadyAddresses` always wins over the switch.
+- Default startup probe: core, database, router and `install.*` modules get a gRPC `startupProbe` from `global.probes.startup` (every 5s, 60 failures = 5 minutes), used only when the component's own `startupProbe` is empty. A `startupProbe` that sets any field is rendered as given; if it has no handler it gets the chart's grpc handler (service `""`, or `liveness` with the switch on, or its own `grpcService`). Disable it with `global.probes.startup.enabled: false` or per component with `startupProbe: {enabled: false}` (`module-settings` covers all modules); `startupProbe: {enabled: true}` brings it back for one component. Admin, redis and mongodb keep their opt-in startup probes.
+- Headless Services: core, database, router and modules resolve each other through `<component>-headless` Services. `publishNotReadyAddresses` is resolved in this order: (1) an explicit `service.publishNotReadyAddresses` of the component (`core`, `database`, `router`, `module-settings`, `install.<module>`); (2) `true` when the component's readiness probe queries `""` (always the case for the router unless `router.readinessProbe.grpcService` says otherwise), because an inactive module reports NOT_SERVING there and must stay reachable for `setConfig`; (3) an explicit `global.headlessService.publishNotReadyAddresses`; (4) `false`. The global value therefore cannot unpublish a component that queries `""`; set the component's own value for that. With the `readiness` name, not-ready pods are only starting, shutting-down or crash-looping ones that gRPC clients must not resolve; note that with `readinessProbe.enabled: false` pods are published as soon as they run.
+- Registered address: modules, database and router register `<component>-headless:<containerPort>` as their `SERVICE_URL`, and modules reach core at `<core>-headless:<core containerPort>` (`CONDUIT_SERVER`). Headless Services bypass port mapping, so this is the port the container listens on (`containerPort`, `global.config.grpc_port` by default), not `service.tcp_port` / `service.grpc_port` of the ClusterIP Service.
+- Replicas and autoscaling (`hpa.enabled` included): replicas of a module share one registered address. Core tracks the module, not individual pods, and a module is serving while at least one replica answers. gRPC clients round-robin across the Ready pods DNS returns. Modules close client connections after `GRPC_MAX_CONNECTION_AGE_MS` (default 300000; `GRPC_MAX_CONNECTION_AGE_GRACE_MS`, default 90000, sets the grace period), so clients re-resolve DNS and pick up new pods within that time. Core does not recycle connections unless `GRPC_MAX_CONNECTION_AGE_MS` is set in `core.env`; set it (for example to 300000) when running several core replicas. Set these and `SHUTDOWN_DRAIN_MS` / `SHUTDOWN_TIMEOUT_MS` in `module-settings.env` or `install.<module>.env` for modules, and in `core.env`, `database.env` and `router.env` for those components. Other core variables with code defaults also belong in `core.env`: `SERVICE_MONITOR_*` (for example `SERVICE_MONITOR_INTERVAL_MS`, `SERVICE_MONITOR_FAILURE_THRESHOLD`), `SERVICE_RECHECK_MAX_MS`, `SERVICE_PRUNE_AFTER_MS`, `SERVICE_STATE_SYNC_INTERVAL_MS`.
+- Graceful termination: on SIGTERM the app reports not-ready, drains for about 5s (`SHUTDOWN_DRAIN_MS`), shuts the gRPC server down within `SHUTDOWN_TIMEOUT_MS` (15s) and exits. `terminationGracePeriodSeconds` (default 30; `global`, `core`, `database`, `router`, `module-settings`, `install.<module>`; `0` is honoured) must stay above that total, so raise it if you raise those variables. Admin, redis and mongodb keep the Kubernetes default.
+- Router `preStop`: the router serves client HTTP/WebSocket traffic through its Service and Ingress, so it sleeps 5s (`router.preStop.sleepSeconds`) before SIGTERM to let endpoint removal propagate. `type: exec` (default) runs `sleep` and needs it in the image (the Alpine based Conduit images have it); `type: sleep` uses the native action (Kubernetes 1.30+) and needs no binary. `router.preStop.enabled: false` (or `sleepSeconds: 0`) omits the hook.
+
+The gRPC probes are native Kubernetes probes and need Kubernetes 1.24+.
+
+## Upgrading from 0.2.x to 0.3.0
+
+- Every pod rolls: the pod templates of core, database, router and all modules change (startup probe, probe timeouts, `terminationGracePeriodSeconds`, registered addresses, and the router `preStop`).
+- New defaults: a startup probe of 60 x 5s (5 minutes) for core, database, router and `install.*` modules; probe timeouts of 3s (readiness), 5s (liveness) and 5s (startup); `terminationGracePeriodSeconds: 30`; a router `preStop` sleep of 5s.
+- `SERVICE_URL` and `CONDUIT_SERVER` now follow the container port (`containerPort`, `global.config.grpc_port` by default) instead of the ClusterIP Service port. Defaults are unchanged (all 5000); if you had set different Service and container ports, the registered addresses change.
+- With `helm upgrade --reuse-values` Helm renders the new templates with the values stored in the release only, without the new chart defaults. Probes keep their old settings (timeouts stay at 1s) and no default startup probe is added, because `global.probes.startup` is not in the stored values; `terminationGracePeriodSeconds: 30` and the router `preStop` sleep still apply, since the templates fall back to them, and the health names switch resolves to enabled, because the template fallback is `true` (set `global.healthNames.enabled=false` explicitly if your images do not answer the names). Use `--reset-then-reuse-values` (Helm 3.14+), `--reset-values`, or set the values explicitly to get the startup probe and the new timeouts.
+- The health names are on by default (`global.healthNames.enabled`): the probes query `liveness`/`readiness` and the headless Services stop publishing not-ready addresses. Set it to `false` if your core or module images do not answer those names.
 
 ## Pod scheduling
 
@@ -132,7 +196,8 @@ global:
 
 ## Probes, strategy and priority
 
-- `startupProbe`: available on `admin`, `core`, `database`, `router`, `redis`, `module-settings` and `install.<module>` (`install.<module>` is merged over `module-settings`; if the module defines a handler, the `module-settings` handler is dropped). `enabled: false` omits the probe (also lets an install module opt out of `module-settings.startupProbe`). It is rendered as given; when it has no handler the component's default one is added (gRPC on the container port, `httpGet /` on 8080 for admin, TCP on the redis port). Unset by default, so nothing is rendered. `enabled: true` alone does not create a probe; at least one probe field must be set.
+- `startupProbe`: available on `admin`, `core`, `database`, `router`, `redis`, `module-settings` and `install.<module>` (`install.<module>` is merged over `module-settings`; if the module defines a handler, the `module-settings` handler is dropped). `enabled: false` omits the probe (also lets an install module opt out of `module-settings.startupProbe`). It is rendered as given; when it has no handler the component's default one is added (gRPC on the container port, `httpGet /` on 8080 for admin, TCP on the redis port). For `admin`, `redis` and `mongodb` it is unset by default, so nothing is rendered, and `enabled: true` alone does not create a probe (at least one probe field must be set). For `core`, `database`, `router` and `install.*` modules an empty `startupProbe` falls back to the default gRPC probe of `global.probes.startup` (see [Service discovery, replicas and graceful termination](#service-discovery-replicas-and-graceful-termination)); a `startupProbe` that sets any field is never combined with those defaults.
+- `readinessProbe.grpcService` / `livenessProbe.grpcService` / `startupProbe.grpcService`: the gRPC health service name queried by the probes of `core`, `database`, `router` and `install.*` modules. Unset (the default, also `null`) follows `healthNames.enabled` (`readiness` / `liveness` / `liveness`, or `""` when disabled); any string, `""` (omits the `service` field) included, wins. Precedence as for the other probe fields (`install.<module>` > `module-settings` > `global.probes`; `core`, `database`, `router`: component > `global.probes`). A `startupProbe.grpcService` only applies to the chart's own grpc handler (see the default startup probe above).
 - `readinessProbe.enabled` / `livenessProbe.enabled`: set to `false` to omit that probe. For `admin`, `core`, `database` and `router`: component > `global.probes.readiness` / `global.probes.liveness` > enabled. For `install.<module>`: `install.<module>` > `module-settings` > `global.probes` > enabled.
 - `strategy`: any Deployment `strategy` map on `admin`, `core`, `database`, `router`, `redis`, `module-settings` and `install.<module>` (a non-empty `install.<module>.strategy` replaces `module-settings.strategy`, no deep merge); nothing is rendered when empty (`redis.strategy` defaults to `type: Recreate`, which is required while Redis persistence uses a ReadWriteOnce volume). `mongodb.strategy` is also available and empty by default, which keeps the Kubernetes default.
 - `priorityClassName`: on `global`, `module-settings` and every component. For `admin`, `core`, `database`, `router`, `redis` and `mongodb`: component > `global`. For `install.<module>`: `install.<module>` > `module-settings` > `global`. `module-settings` applies only to `install.*` modules.
@@ -190,16 +255,28 @@ The database module reads `DB_CONN_URI` and `DB_TYPE` from `conduit-database-sec
 | global.config.conduit_url | string | `""` | Override for "conduit-helm.conduit.url" |
 | global.config.grpc_port | int | `5000` | GRPC port |
 | global.config.metrics_port | int | `9100` | Metrics port, used for Prometheus |
+| global.headlessService.publishNotReadyAddresses | bool | unset | Publish not-Ready addresses in the headless Services. Precedence: the component's own `service.publishNotReadyAddresses`, then `true` when its readiness probe queries `""` (an inactive module reports NOT_SERVING there but core must still reach it to call `setConfig`), then this value, then `false` |
+| global.healthNames.enabled | bool | `true` | Use the `liveness`/`readiness` health names: the probes query them and the headless Services stop publishing not-Ready addresses. Requires images that answer them; `false` queries `""` instead. Overridable per component with `healthNames.enabled` |
 | global.image.imagePullPolicy | string | `"Always"` | If defined, a imagePullPolicy applied to all Conduit deployments |
 | global.image.repository | string | `"conduitplatform"` | Global repository option |
 | global.image.tag | string | `"latest"` | Overrides the global Conduit image tag whose default is the chart appVersion |
 | global.nodeSelector | object | `{}` | nodeSelector for all Deployments unless a component override is set |
 | global.priorityClassName | string | `""` | Name of an existing PriorityClass for all Deployments unless a component override is set |
 | global.probes.liveness.enabled | bool | `true` | Set to false to omit liveness probes everywhere (overridable per component with `livenessProbe.enabled`) |
+| global.probes.liveness.grpcService | string | unset (follows `global.healthNames`) | gRPC health service of the liveness probe: `liveness` with the health names enabled (default), `""` otherwise. Any string, `""` included, overrides it |
+| global.probes.liveness.timeoutSeconds | int | `5` | Liveness probe timeout |
 | global.probes.readiness.enabled | bool | `true` | Set to false to omit readiness probes everywhere (overridable per component with `readinessProbe.enabled`) |
+| global.probes.readiness.grpcService | string | unset (follows `global.healthNames`) | gRPC health service of the readiness probe: `readiness` with the health names enabled (default), `""` otherwise. Any string, `""` included, overrides it |
+| global.probes.readiness.timeoutSeconds | int | `3` | Readiness probe timeout |
+| global.probes.startup.enabled | bool | `true` | Render the default startup probe of core, database, router and `install.*` modules when the component's own `startupProbe` is empty. `startupProbe.enabled: true` on a component re-enables it |
+| global.probes.startup.failureThreshold | int | `60` | Startup probe failure threshold (60 x 5s = 5 minutes) |
+| global.probes.startup.grpcService | string | unset (follows `global.healthNames`) | gRPC health service of the default startup probe: `liveness` with the health names enabled (default), `""` otherwise. A component `startupProbe.grpcService` overrides it. Only applied to the chart's own grpc handler |
+| global.probes.startup.periodSeconds | int | `5` | Startup probe period |
+| global.probes.startup.timeoutSeconds | int | `5` | Startup probe timeout |
 | global.secret.GRPC_KEY | string | `nil` | Optional GRPC Key override. Must be given in b64 format. |
 | global.secret.MASTER_KEY | string | `nil` | Master Secret override. Must be given in b64 format. |
 | global.secret.grpc_enable | bool | `true` | Optional GRPC Key option |
+| global.terminationGracePeriodSeconds | int | `30` | Pod `terminationGracePeriodSeconds` of core, database, router and `install.*` modules (overridable per component). Must exceed the app's ~5s drain plus 15s shutdown timeout, and the router `preStop` sleep |
 | global.tolerations | list | `[]` | Tolerations for all Deployments unless a component override is set |
 
 ## Install object
@@ -218,8 +295,9 @@ The database module reads `DB_CONN_URI` and `DB_TYPE` from `conduit-database-sec
 | module-settings.envFrom | list | `[]` | Extra envFrom |
 | module-settings.extraArgs | list | `[]` | Additional command line arguments |
 | module-settings.extraContainers | list | `[]` | Additional containers to be added |
+| module-settings.healthNames | object | unset (uses `global.healthNames`) | Use the `liveness`/`readiness` health names for install.* modules (`install.<module>.healthNames` > `module-settings` > `global.healthNames`). See `global.healthNames` |
 | module-settings.initContainers | list | `[]` | Init containers |
-| module-settings.livenessProbe | object | `{}` | Liveness probe overrides (initialDelaySeconds, periodSeconds, ...). Set `enabled: false` to omit the probe. |
+| module-settings.livenessProbe | object | `{}` | Liveness probe overrides (initialDelaySeconds, periodSeconds, `grpcService`, ...). Set `enabled: false` to omit the probe. |
 | module-settings.metrics.service.name | string | `"metrics"` | Metrics service name |
 | module-settings.metrics.service.port | int | `9100` | Metrics service port |
 | module-settings.metrics.service.targetPort | int | `9100` | Metrics service port |
@@ -236,15 +314,17 @@ The database module reads `DB_CONN_URI` and `DB_TYPE` from `conduit-database-sec
 | module-settings.podAnnotations | object | `{}` | Annotations |
 | module-settings.podLabels | object | `{}` | Labels |
 | module-settings.priorityClassName | string | `""` | Name of an existing PriorityClass for install.* modules (overrides global.priorityClassName when set) |
-| module-settings.readinessProbe | object | `{}` | Readiness probe overrides (initialDelaySeconds, periodSeconds, ...). Set `enabled: false` to omit the probe. |
-| module-settings.replicas | int | `1` | Number of pods to run |
+| module-settings.readinessProbe | object | `{}` | Readiness probe overrides (initialDelaySeconds, periodSeconds, `grpcService`, ...). Set `enabled: false` to omit the probe. |
+| module-settings.replicas | int | `1` | Number of pods to run. Replicas share one registered address (the headless Service name) |
 | module-settings.resources | object | `{"limits":{"cpu":"200m","memory":"500Mi"},"requests":{"cpu":"100m","memory":"300Mi"}}` | Resource limits and requests |
 | module-settings.service | object | `{"annotations":{},"labels":{},"tcp_port":5000}` | Service configuration |
 | module-settings.service.annotations | object | `{}` | Service annotations |
 | module-settings.service.labels | object | `{}` | Service labels |
-| module-settings.service.tcp_port | int | `5000` | Service tcp port |
-| module-settings.startupProbe | object | `{}` | Startup probe for install.* modules (merged with `install.<module>.startupProbe`; a handler in the module probe replaces this one, `enabled: false` omits the probe), rendered as given when non-empty. If it defines no handler (grpc/httpGet/tcpSocket/exec) the default grpc handler is used. |
+| module-settings.service.publishNotReadyAddresses | bool | unset (see `global.headlessService.publishNotReadyAddresses`) | Publish not-Ready pod addresses in the headless Service of install.* modules; overrides `global.headlessService.publishNotReadyAddresses` |
+| module-settings.service.tcp_port | int | `5000` | Service tcp port (ClusterIP Service only: modules register the headless Service on `containerPort`) |
+| module-settings.startupProbe | object | `{}` | Startup probe for install.* modules (merged with `install.<module>.startupProbe`; a handler in the module probe replaces this one, `enabled: false` omits the probe), rendered as given when non-empty. If it defines no handler (grpc/httpGet/tcpSocket/exec) the default grpc handler is used. When empty, `global.probes.startup` applies |
 | module-settings.strategy | object | `{}` | Deployment strategy for install.* modules, a non-empty `install.<module>.strategy` replaces it (no deep merge). Rendered when non-empty |
+| module-settings.terminationGracePeriodSeconds | int | unset (uses `global.terminationGracePeriodSeconds`) | Pod terminationGracePeriodSeconds for install.* modules |
 | module-settings.tolerations | list | `[]` | Tolerations for install.* modules (overrides global.tolerations when set) |
 | module-settings.volumeMounts | list | `[]` | Additional volumeMounts |
 | module-settings.volumes | list | `[]` | Additional volumes |
@@ -301,6 +381,7 @@ The database module reads `DB_CONN_URI` and `DB_TYPE` from `conduit-database-sec
 | core.envFrom | list | `[]` | Extra envFrom to pass to the core |
 | core.extraArgs | list | `[]` | Additional command line arguments to pass to the core pod |
 | core.extraContainers | list | `[]` | Additional containers to be added to the core pod |
+| core.healthNames | object | unset (uses `global.healthNames`) | Use the `liveness`/`readiness` health names for core. See `global.healthNames` |
 | core.hostName | string | `""` | Alternative option for the host URL if ingress host is not defined. |
 | core.image.imagePullPolicy | string | `""` (defaults to global.image.imagePullPolicy) | Image pull policy for the Core image |
 | core.image.name | string | `"conduit"` | Image name |
@@ -314,7 +395,7 @@ The database module reads `DB_CONN_URI` and `DB_TYPE` from `conduit-database-sec
 | core.ingress.scheme | string | `""` | Scheme (`http` or `https`) of the public URLs generated from this ingress. Empty means `https` if `tls` is non-empty, otherwise `http`. Set `https` when TLS terminates in front of the Ingress (load balancer, the ingress controller's default certificate, a service mesh) and no `spec.tls` block is wanted. |
 | core.ingress.tls | list | `[]` | Ingress TLS configuration (rendered as `spec.tls`). |
 | core.initContainers | list | `[]` | Init containers to add to the core pod |
-| core.livenessProbe | object | `{}` | Liveness probe overrides (initialDelaySeconds, periodSeconds, ...). Set `enabled: false` to omit the probe. |
+| core.livenessProbe | object | `{}` | Liveness probe overrides (initialDelaySeconds, periodSeconds, `grpcService`, ...). Set `enabled: false` to omit the probe. |
 | core.metrics.enabled | bool | `true` | Deploy metrics service |
 | core.metrics.service.name | string | `"metrics"` | Metrics service name |
 | core.metrics.service.port | int | `9100` | Metrics service port |
@@ -333,18 +414,20 @@ The database module reads `DB_CONN_URI` and `DB_TYPE` from `conduit-database-sec
 | core.podLabels | object | `{}` | Labels to be added to core pods |
 | core.priorityClassName | string | `""` | Name of an existing PriorityClass for the pods (overrides `global.priorityClassName` when set; `module-settings` does not apply to this component) |
 | core.readinessProbe | object | `{}` | Readiness probe overrides (initialDelaySeconds, periodSeconds, ...). Set `enabled: false` to omit the probe. |
-| core.replicas | int | `1` | Number of Core pods to run |
+| core.replicas | int | `1` | Number of Core pods to run. Replicas share the Redis-backed registry |
 | core.resources | object | `{"limits":{"cpu":"200m","memory":"500Mi"},"requests":{"cpu":"100m","memory":"300Mi"}}` | Resource limits and requests for Core |
 | core.service.annotations | object | `{}` | Core service annotations |
-| core.service.grpc_port | int | `55152` | Core service grpc port |
+| core.service.grpc_port | int | `55152` | Core service grpc port (ClusterIP Service only: modules reach core on `core.containerPort`) |
 | core.service.labels | object | `{}` | Core service labels |
+| core.service.publishNotReadyAddresses | bool | unset (see `global.headlessService.publishNotReadyAddresses`) | Publish not-Ready pod addresses in the core headless Service; overrides `global.headlessService.publishNotReadyAddresses` |
 | core.service.loadBalancerIP | string | `""` | LoadBalancer will get created with the IP specified in this field |
 | core.service.nodePort | int | `31868` | Core service http port for NodePort service type (only if `core.service.type` is set to "NodePort") |
 | core.service.socket_port | int | `3001` | Core service socket port |
 | core.service.tcp_port | int | `80` | Core service tcp port |
 | core.service.type | string | `"ClusterIP"` | Core service type |
-| core.startupProbe | object | `{}` | Startup probe, rendered as given when non-empty. If it defines no handler (grpc/httpGet/tcpSocket/exec) the default grpc handler is used. |
+| core.startupProbe | object | `{}` | Startup probe, rendered as given when non-empty. If it defines no handler (grpc/httpGet/tcpSocket/exec) the default grpc handler is used. When empty, `global.probes.startup` applies; `enabled: false` omits the probe |
 | core.strategy | object | `{}` | Deployment strategy, rendered as given when non-empty, e.g. `{type: Recreate}` |
+| core.terminationGracePeriodSeconds | int | unset (uses `global.terminationGracePeriodSeconds`) | Pod terminationGracePeriodSeconds (overrides `global.terminationGracePeriodSeconds` when set) |
 | core.tolerations | list | `[]` | Tolerations (overrides global.tolerations when set) |
 | core.volumeMounts | list | `[]` | Additional volumeMounts to the core main container |
 | core.volumes | list | `[]` | Additional volumes to the core pod |
@@ -363,12 +446,13 @@ The database module reads `DB_CONN_URI` and `DB_TYPE` from `conduit-database-sec
 | database.envFrom | list | `[]` | Extra envFrom to pass to the database |
 | database.extraArgs | list | `[]` | Additional command line arguments to pass to the database pod |
 | database.extraContainers | list | `[]` | Additional containers to be added to the database pod |
+| database.healthNames | object | unset (uses `global.healthNames`) | Use the `liveness`/`readiness` health names for database. See `global.healthNames` |
 | database.image.imagePullPolicy | string | `""` (defaults to global.image.imagePullPolicy) | Image pull policy for the Database image |
 | database.image.name | string | `"database"` | Image name |
 | database.image.repository | string | `""` | Intended images are from Dockerhub registry. Reminder: use tag latest for them. |
 | database.image.tag | string | `""` (defaults to global.image.tag) | Tag to use for the Database image |
 | database.initContainers | list | `[]` | Init containers to add to the database pod |
-| database.livenessProbe | object | `{}` | Liveness probe overrides (initialDelaySeconds, periodSeconds, ...). Set `enabled: false` to omit the probe. |
+| database.livenessProbe | object | `{}` | Liveness probe overrides (initialDelaySeconds, periodSeconds, `grpcService`, ...). Set `enabled: false` to omit the probe. |
 | database.metrics.enabled | bool | `true` | Deploy metrics service |
 | database.metrics.service.name | string | `"metrics"` | Metrics service name |
 | database.metrics.service.port | int | `9100` | Metrics service port |
@@ -387,13 +471,15 @@ The database module reads `DB_CONN_URI` and `DB_TYPE` from `conduit-database-sec
 | database.podLabels | object | `{}` | Labels to be added to database pods |
 | database.priorityClassName | string | `""` | Name of an existing PriorityClass for the pods (overrides `global.priorityClassName` when set; `module-settings` does not apply to this component) |
 | database.readinessProbe | object | `{}` | Readiness probe overrides (initialDelaySeconds, periodSeconds, ...). Set `enabled: false` to omit the probe. |
-| database.replicas | int | `1` | Number of Database pods to run |
+| database.replicas | int | `1` | Number of Database pods to run. Replicas share one registered address (the headless Service name) |
 | database.resources | object | `{"limits":{"cpu":"1000m","memory":"500Mi"},"requests":{"cpu":"100m","memory":"300Mi"}}` | Resource limits and requests for Database |
 | database.service.annotations | object | `{}` | Database service annotations |
 | database.service.labels | object | `{}` | Database service labels |
-| database.service.tcp_port | int | `5000` | Database service tcp port |
-| database.startupProbe | object | `{}` | Startup probe, rendered as given when non-empty. If it defines no handler (grpc/httpGet/tcpSocket/exec) the default grpc handler is used. |
+| database.service.publishNotReadyAddresses | bool | unset (see `global.headlessService.publishNotReadyAddresses`) | Publish not-Ready pod addresses in the database headless Service; overrides `global.headlessService.publishNotReadyAddresses` |
+| database.service.tcp_port | int | `5000` | Database service tcp port (ClusterIP Service only: registered on `database.containerPort`) |
+| database.startupProbe | object | `{}` | Startup probe, rendered as given when non-empty. If it defines no handler (grpc/httpGet/tcpSocket/exec) the default grpc handler is used. When empty, `global.probes.startup` applies; `enabled: false` omits the probe |
 | database.strategy | object | `{}` | Deployment strategy, rendered as given when non-empty, e.g. `{type: Recreate}` |
+| database.terminationGracePeriodSeconds | int | unset (uses `global.terminationGracePeriodSeconds`) | Pod terminationGracePeriodSeconds (overrides `global.terminationGracePeriodSeconds` when set) |
 | database.tolerations | list | `[]` | Tolerations (overrides global.tolerations when set) |
 | database.volumeMounts | list | `[]` | Additional volumeMounts to the database main container |
 | database.volumes | list | `[]` | Additional volumes to the database pod |
@@ -409,6 +495,7 @@ The database module reads `DB_CONN_URI` and `DB_TYPE` from `conduit-database-sec
 | router.envFrom | list | `[]` | Extra envFrom to pass to the router |
 | router.extraArgs | list | `[]` | Additional command line arguments to pass to the router pod |
 | router.extraContainers | list | `[]` | Additional containers to be added to the router pod |
+| router.healthNames | object | unset (uses `global.healthNames`) | Use the `liveness`/`readiness` health names for router. Its readiness probe still queries `""`, because the `readiness` name turns SERVING before HTTP is up and routes are recovered (set `router.readinessProbe.grpcService` to change that) |
 | router.hostName | string | `""` | Alternative option for the host URL if ingress host is not defined. |
 | router.image.imagePullPolicy | string | `""` (defaults to global.image.imagePullPolicy) | Image pull policy for the Router image |
 | router.image.name | string | `"router"` | Image name |
@@ -422,7 +509,7 @@ The database module reads `DB_CONN_URI` and `DB_TYPE` from `conduit-database-sec
 | router.ingress.scheme | string | `""` | Scheme (`http` or `https`) of the public URLs generated from this ingress. Empty means `https` if `tls` is non-empty, otherwise `http`. Set `https` when TLS terminates in front of the Ingress (load balancer, the ingress controller's default certificate, a service mesh) and no `spec.tls` block is wanted. |
 | router.ingress.tls | list | `[]` | Ingress TLS configuration (rendered as `spec.tls`). |
 | router.initContainers | list | `[]` | Init containers to add to the router pod |
-| router.livenessProbe | object | `{}` | Liveness probe overrides (initialDelaySeconds, periodSeconds, ...). Set `enabled: false` to omit the probe. |
+| router.livenessProbe | object | `{}` | Liveness probe overrides (initialDelaySeconds, periodSeconds, `grpcService`, ...). Set `enabled: false` to omit the probe. |
 | router.metrics.enabled | bool | `true` | Deploy metrics service |
 | router.metrics.service.name | string | `"metrics"` | Metrics service name |
 | router.metrics.service.port | int | `9100` | Metrics service port |
@@ -439,20 +526,25 @@ The database module reads `DB_CONN_URI` and `DB_TYPE` from `conduit-database-sec
 | router.nodeSelector | object | `{}` | nodeSelector (overrides global.nodeSelector when set) |
 | router.podAnnotations | object | `{}` | Annotations to be added to router pods |
 | router.podLabels | object | `{}` | Labels to be added to router pods |
+| router.preStop.enabled | bool | `true` | Render the router `preStop` hook |
+| router.preStop.sleepSeconds | int | `5` | Seconds to sleep before SIGTERM; 0 omits the hook. With the app drain (5s) and shutdown timeout (15s) it must stay below `terminationGracePeriodSeconds` |
+| router.preStop.type | string | `"exec"` | `exec` or `sleep` |
 | router.priorityClassName | string | `""` | Name of an existing PriorityClass for the pods (overrides `global.priorityClassName` when set; `module-settings` does not apply to this component) |
-| router.readinessProbe | object | `{}` | Readiness probe overrides (initialDelaySeconds, periodSeconds, ...). Set `enabled: false` to omit the probe. |
-| router.replicas | int | `1` | Number of Router pods to run |
+| router.readinessProbe | object | `{}` | Readiness probe overrides (initialDelaySeconds, periodSeconds, `grpcService`, ...). Set `enabled: false` to omit the probe. |
+| router.replicas | int | `1` | Number of Router pods to run. Replicas share one registered address (the headless Service name) for core-to-router gRPC |
 | router.resources | object | `{"limits":{"cpu":"200m","memory":"500Mi"},"requests":{"cpu":"100m","memory":"300Mi"}}` | Resource limits and requests for Router |
 | router.service.annotations | object | `{}` | Router service annotations |
-| router.service.grpc_port | int | `5000` | Router service grpc port |
+| router.service.grpc_port | int | `5000` | Router service grpc port (ClusterIP Service only: registered on `router.containerPort`) |
 | router.service.labels | object | `{}` | Router service labels |
+| router.service.publishNotReadyAddresses | bool | unset (see `global.headlessService.publishNotReadyAddresses`) | Publish not-Ready pod addresses in the router headless Service; overrides `global.headlessService.publishNotReadyAddresses` |
 | router.service.loadBalancerIP | string | `""` | LoadBalancer will get created with the IP specified in this field |
 | router.service.nodePort | int | `31869` | Router service http port for NodePort service type (only if `router.service.type` is set to "NodePort") |
 | router.service.socket_port | int | `3001` | Router service socket port |
 | router.service.tcp_port | int | `80` | Router service tcp port |
 | router.service.type | string | `"ClusterIP"` | Router service type |
-| router.startupProbe | object | `{}` | Startup probe, rendered as given when non-empty. If it defines no handler (grpc/httpGet/tcpSocket/exec) the default grpc handler is used. |
+| router.startupProbe | object | `{}` | Startup probe, rendered as given when non-empty. If it defines no handler (grpc/httpGet/tcpSocket/exec) the default grpc handler is used. When empty, `global.probes.startup` applies; `enabled: false` omits the probe |
 | router.strategy | object | `{}` | Deployment strategy, rendered as given when non-empty, e.g. `{type: Recreate}` |
+| router.terminationGracePeriodSeconds | int | unset (uses `global.terminationGracePeriodSeconds`) | Pod terminationGracePeriodSeconds (overrides `global.terminationGracePeriodSeconds` when set) |
 | router.tolerations | list | `[]` | Tolerations (overrides global.tolerations when set) |
 | router.volumeMounts | list | `[]` | Additional volumeMounts to the router main container |
 | router.volumes | list | `[]` | Additional volumes to the router pod |
@@ -489,6 +581,9 @@ The database module reads `DB_CONN_URI` and `DB_TYPE` from `conduit-database-sec
 ## External Redis
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
+| externalRedis.config | object or string | `{}` | Full ioredis configuration, rendered as the `REDIS_CONFIG` env of core. Sentinel `{"sentinels":[{"host":"...","port":26379}],"name":"mymaster"}`, or Redis Cluster `{"nodes":[...],"options":{...}}`. When set, `host`, `port` and `password` are ignored, the wait-for-redis init container is not rendered and `redis.enabled` must be false. See [Redis HA (Sentinel)](#redis-ha-sentinel) |
+| externalRedis.existingConfigSecret | string | `""` | Existing Secret holding the `REDIS_CONFIG` JSON under `existingConfigSecretKey`; takes precedence over `config` |
+| externalRedis.existingConfigSecretKey | string | `"redis-config"` | Key of `existingConfigSecret` holding the JSON |
 | externalRedis.host | string | `""` | External Redis server URL |
 | externalRedis.password | string | `""` | External Redis password |
 | externalRedis.port | int | `6379` | External Redis server port |

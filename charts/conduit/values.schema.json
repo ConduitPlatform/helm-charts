@@ -38,13 +38,90 @@
             "readiness": {
               "type": "object",
               "additionalProperties": true,
-              "properties": { "enabled": { "type": "boolean" } }
+              "properties": {
+                "enabled": { "type": "boolean" },
+                "grpcService": { "type": ["string", "null"] }
+              }
             },
             "liveness": {
               "type": "object",
               "additionalProperties": true,
-              "properties": { "enabled": { "type": "boolean" } }
+              "properties": {
+                "enabled": { "type": "boolean" },
+                "grpcService": { "type": ["string", "null"] }
+              }
+            },
+            "startup": {
+              "type": ["object", "null"],
+              "additionalProperties": true,
+              "properties": {
+                "enabled": { "type": ["boolean", "null"] },
+                "grpcService": { "type": ["string", "null"] }
+              }
             }
+          }
+        },
+        "headlessService": {
+          "type": "object",
+          "additionalProperties": true,
+          "properties": {
+            "publishNotReadyAddresses": { "type": ["boolean", "null"] }
+          }
+        },
+        "terminationGracePeriodSeconds": { "type": ["integer", "null"], "minimum": 0 },
+        "healthNames": {
+          "type": ["object", "null"],
+          "additionalProperties": true,
+          "properties": { "enabled": { "type": ["boolean", "null"] } }
+        }
+      }
+    },
+    "install": {
+      "type": "object",
+      "additionalProperties": {
+        "type": ["object", "null"],
+        "additionalProperties": true,
+        "properties": {
+          "enabled": {},
+          "terminationGracePeriodSeconds": {
+            "type": ["integer", "null"],
+            "minimum": 0
+          },
+          "service": {
+            "type": ["object", "null"],
+            "additionalProperties": true,
+            "properties": {
+              "publishNotReadyAddresses": { "type": ["boolean", "null"] }
+            }
+          },
+          "startupProbe": {
+            "type": ["object", "null"],
+            "additionalProperties": true,
+            "properties": {
+              "enabled": { "type": ["boolean", "string", "null"] },
+              "grpcService": { "type": ["string", "null"] }
+            }
+          },
+          "readinessProbe": {
+            "type": ["object", "null"],
+            "additionalProperties": true,
+            "properties": {
+              "enabled": { "type": ["boolean", "string", "null"] },
+              "grpcService": { "type": ["string", "null"] }
+            }
+          },
+          "livenessProbe": {
+            "type": ["object", "null"],
+            "additionalProperties": true,
+            "properties": {
+              "enabled": { "type": ["boolean", "string", "null"] },
+              "grpcService": { "type": ["string", "null"] }
+            }
+          },
+          "healthNames": {
+            "type": ["object", "null"],
+            "additionalProperties": true,
+            "properties": { "enabled": { "type": ["boolean", "string", "null"] } }
           }
         }
       }
@@ -55,16 +132,42 @@
       "properties": {
         "priorityClassName": { "type": "string" },
         "strategy": { "type": "object", "additionalProperties": true },
-        "startupProbe": { "type": "object", "additionalProperties": true },
-        "readinessProbe": {
-          "type": "object",
+        "startupProbe": {
+          "type": ["object", "null"],
           "additionalProperties": true,
-          "properties": { "enabled": { "type": "boolean" } }
+          "properties": {
+            "enabled": { "type": ["boolean", "null"] },
+            "grpcService": { "type": ["string", "null"] }
+          }
+        },
+        "readinessProbe": {
+          "type": ["object", "null"],
+          "additionalProperties": true,
+          "properties": {
+            "enabled": { "type": ["boolean", "null"] },
+            "grpcService": { "type": ["string", "null"] }
+          }
         },
         "livenessProbe": {
-          "type": "object",
+          "type": ["object", "null"],
           "additionalProperties": true,
-          "properties": { "enabled": { "type": "boolean" } }
+          "properties": {
+            "enabled": { "type": ["boolean", "null"] },
+            "grpcService": { "type": ["string", "null"] }
+          }
+        },
+        "terminationGracePeriodSeconds": { "type": ["integer", "null"], "minimum": 0 },
+        "service": {
+          "type": ["object", "null"],
+          "additionalProperties": true,
+          "properties": {
+            "publishNotReadyAddresses": { "type": ["boolean", "null"] }
+          }
+        },
+        "healthNames": {
+          "type": ["object", "null"],
+          "additionalProperties": true,
+          "properties": { "enabled": { "type": ["boolean", "null"] } }
         }
       }
     },
@@ -93,26 +196,56 @@
       "properties": {
         "priorityClassName": { "type": "string" },
         "strategy": { "type": "object", "additionalProperties": true },
-        "startupProbe": { "type": "object", "additionalProperties": true },
-        "readinessProbe": {
-          "type": "object",
+        "startupProbe": {
+          "type": ["object", "null"],
           "additionalProperties": true,
-          "properties": { "enabled": { "type": "boolean" } }
+          "properties": {
+            "enabled": { "type": ["boolean", "null"] },
+            "grpcService": { "type": ["string", "null"] }
+          }
+        },
+        "readinessProbe": {
+          "type": ["object", "null"],
+          "additionalProperties": true,
+          "properties": {
+            "enabled": { "type": ["boolean", "null"] },
+            "grpcService": { "type": ["string", "null"] }
+          }
         },
         "livenessProbe": {
-          "type": "object",
+          "type": ["object", "null"],
           "additionalProperties": true,
-          "properties": { "enabled": { "type": "boolean" } }
+          "properties": {
+            "enabled": { "type": ["boolean", "null"] },
+            "grpcService": { "type": ["string", "null"] }
+          }
+        },
+        "terminationGracePeriodSeconds": { "type": ["integer", "null"], "minimum": 0 },
+        "service": {
+          "type": ["object", "null"],
+          "additionalProperties": true,
+          "properties": {
+            "publishNotReadyAddresses": { "type": ["boolean", "null"] }
+          }
         },
         "ingress": {
           "type": "object",
           "additionalProperties": true,
-          "properties": { "scheme": { "type": "string", "enum": ["", "http", "https"] } }
+          "properties": {
+            "scheme": { "type": "string", "enum": ["", "http", "https"] }
+          }
         },
         "waitForRedis": {
           "type": "object",
           "additionalProperties": true,
-          "properties": { "resources": { "type": "object", "additionalProperties": true } }
+          "properties": {
+            "resources": { "type": "object", "additionalProperties": true }
+          }
+        },
+        "healthNames": {
+          "type": ["object", "null"],
+          "additionalProperties": true,
+          "properties": { "enabled": { "type": ["boolean", "null"] } }
         }
       }
     },
@@ -122,21 +255,58 @@
       "properties": {
         "priorityClassName": { "type": "string" },
         "strategy": { "type": "object", "additionalProperties": true },
-        "startupProbe": { "type": "object", "additionalProperties": true },
-        "readinessProbe": {
-          "type": "object",
+        "startupProbe": {
+          "type": ["object", "null"],
           "additionalProperties": true,
-          "properties": { "enabled": { "type": "boolean" } }
+          "properties": {
+            "enabled": { "type": ["boolean", "null"] },
+            "grpcService": { "type": ["string", "null"] }
+          }
+        },
+        "readinessProbe": {
+          "type": ["object", "null"],
+          "additionalProperties": true,
+          "properties": {
+            "enabled": { "type": ["boolean", "null"] },
+            "grpcService": { "type": ["string", "null"] }
+          }
         },
         "livenessProbe": {
-          "type": "object",
+          "type": ["object", "null"],
           "additionalProperties": true,
-          "properties": { "enabled": { "type": "boolean" } }
+          "properties": {
+            "enabled": { "type": ["boolean", "null"] },
+            "grpcService": { "type": ["string", "null"] }
+          }
+        },
+        "terminationGracePeriodSeconds": { "type": ["integer", "null"], "minimum": 0 },
+        "service": {
+          "type": ["object", "null"],
+          "additionalProperties": true,
+          "properties": {
+            "publishNotReadyAddresses": { "type": ["boolean", "null"] }
+          }
         },
         "ingress": {
           "type": "object",
           "additionalProperties": true,
-          "properties": { "scheme": { "type": "string", "enum": ["", "http", "https"] } }
+          "properties": {
+            "scheme": { "type": "string", "enum": ["", "http", "https"] }
+          }
+        },
+        "preStop": {
+          "type": "object",
+          "additionalProperties": true,
+          "properties": {
+            "enabled": { "type": ["boolean", "null"] },
+            "type": { "type": ["string", "null"], "enum": ["exec", "sleep", null] },
+            "sleepSeconds": { "type": ["integer", "null"], "minimum": 0 }
+          }
+        },
+        "healthNames": {
+          "type": ["object", "null"],
+          "additionalProperties": true,
+          "properties": { "enabled": { "type": ["boolean", "null"] } }
         }
       }
     },
@@ -146,16 +316,42 @@
       "properties": {
         "priorityClassName": { "type": "string" },
         "strategy": { "type": "object", "additionalProperties": true },
-        "startupProbe": { "type": "object", "additionalProperties": true },
-        "readinessProbe": {
-          "type": "object",
+        "startupProbe": {
+          "type": ["object", "null"],
           "additionalProperties": true,
-          "properties": { "enabled": { "type": "boolean" } }
+          "properties": {
+            "enabled": { "type": ["boolean", "null"] },
+            "grpcService": { "type": ["string", "null"] }
+          }
+        },
+        "readinessProbe": {
+          "type": ["object", "null"],
+          "additionalProperties": true,
+          "properties": {
+            "enabled": { "type": ["boolean", "null"] },
+            "grpcService": { "type": ["string", "null"] }
+          }
         },
         "livenessProbe": {
-          "type": "object",
+          "type": ["object", "null"],
           "additionalProperties": true,
-          "properties": { "enabled": { "type": "boolean" } }
+          "properties": {
+            "enabled": { "type": ["boolean", "null"] },
+            "grpcService": { "type": ["string", "null"] }
+          }
+        },
+        "terminationGracePeriodSeconds": { "type": ["integer", "null"], "minimum": 0 },
+        "service": {
+          "type": ["object", "null"],
+          "additionalProperties": true,
+          "properties": {
+            "publishNotReadyAddresses": { "type": ["boolean", "null"] }
+          }
+        },
+        "healthNames": {
+          "type": ["object", "null"],
+          "additionalProperties": true,
+          "properties": { "enabled": { "type": ["boolean", "null"] } }
         }
       }
     },
@@ -178,9 +374,7 @@
         "strategy": {
           "type": "object",
           "additionalProperties": true,
-          "properties": {
-            "type": { "type": "string" }
-          }
+          "properties": { "type": { "type": "string" } }
         },
         "resources": { "type": "object", "additionalProperties": true },
         "startupProbe": { "type": "object", "additionalProperties": true },
@@ -223,7 +417,10 @@
         "host": { "type": "string" },
         "password": { "type": "string" },
         "port": { "type": ["integer", "string"] },
-        "existingSecret": { "type": "string" }
+        "existingSecret": { "type": "string" },
+        "config": { "type": ["string", "object", "null"] },
+        "existingConfigSecret": { "type": "string" },
+        "existingConfigSecretKey": { "type": "string" }
       }
     },
     "hpa": {
@@ -238,23 +435,17 @@
     "pdb": {
       "type": "object",
       "additionalProperties": true,
-      "properties": {
-        "enabled": { "type": "boolean" }
-      }
+      "properties": { "enabled": { "type": "boolean" } }
     },
     "loki": {
       "type": "object",
       "additionalProperties": true,
-      "properties": {
-        "setup": { "type": "boolean" }
-      }
+      "properties": { "setup": { "type": "boolean" } }
     },
     "prometheus": {
       "type": "object",
       "additionalProperties": true,
-      "properties": {
-        "setup": { "type": "boolean" }
-      }
+      "properties": { "setup": { "type": "boolean" } }
     }
   }
 }

@@ -1,10 +1,17 @@
+{{- $health := include "conduit-helm.healthNamesEnabled" (dict "overrides" (list .Values.global.healthNames)) -}}
 Conduit is deployed.
 
 Admin UI (default login admin / admin):
   kubectl port-forward svc/{{ include "conduit-helm.admin.fullname" . }} 8000:{{ .Values.admin.service.http_port }}
 
-Redis: set redis.enabled or externalRedis.host (and password / existingSecret as needed).
+Redis: set redis.enabled or externalRedis.host (and password / existingSecret as needed), or externalRedis.config / existingConfigSecret (Sentinel, Cluster) with redis.enabled=false.
 Database: set mongodb.enabled or externalDatabase.url + type (or externalDatabase.existingSecret).
 Loki: loki.setup or externalLoki.url. Prometheus: prometheus.setup or externalPrometheus.url.
 
 install.embeddings.enabled deploys the embeddings workload only. Requires global.secret.grpc_enable.
+
+{{ if eq $health "true" -}}
+Health names: the probes query the gRPC health service "liveness" (liveness and startup) and "readiness" (readiness) and the headless Services stop publishing not-ready addresses; the router's readiness probe still queries "". Conduit images must answer these names (core and every module); images that do not make the probes fail with SERVICE_UNKNOWN. Per component: healthNames.enabled.
+{{ else -}}
+Health names: the probes query the gRPC health service "" (legacy) and the headless Services publish not-ready addresses. This is the legacy behaviour, selected by global.healthNames.enabled=false (or healthNames.enabled=false on every component); the chart default is to use the liveness/readiness names.
+{{ end -}}

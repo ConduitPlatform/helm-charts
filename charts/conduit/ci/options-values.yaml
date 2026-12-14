@@ -2,6 +2,9 @@
 # resources, ingress scheme and bundled Redis / MongoDB tuning.
 global:
   priorityClassName: workload-default
+  # Opts out of the health names: probes query "" and headless Services publish not-ready addresses
+  healthNames:
+    enabled: false
   probes:
     liveness:
       enabled: false

@@ -1,0 +1,41 @@
+# Multi-replica deployment and the service discovery / graceful termination options.
+global:
+  terminationGracePeriodSeconds: 40
+module-settings:
+  replicas: 2
+  env:
+    - name: GRPC_MAX_CONNECTION_AGE_MS
+      value: "120000"
+core:
+  replicas: 2
+  terminationGracePeriodSeconds: 45
+  service:
+    publishNotReadyAddresses: true
+database:
+  replicas: 2
+router:
+  replicas: 2
+  containerPort: 5001
+  # Kubernetes >= 1.30: native preStop sleep action
+  preStop:
+    type: sleep
+    sleepSeconds: 8
+install:
+  authentication:
+    enabled: true
+    containerPort: 5002
+    service:
+      publishNotReadyAddresses: true
+    startupProbe:
+      failureThreshold: 120
+  # Opts out of the health names: probes query ""
+  authorization:
+    enabled: true
+    healthNames:
+      enabled: false
+  storage:
+    enabled: true
+    startupProbe:
+      enabled: false
+hpa:
+  enabled: true
