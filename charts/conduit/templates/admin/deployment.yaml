@@ -38,7 +38,7 @@ spec:
       {{- end }}
       containers:
         - name:  {{ .Values.admin.name }}
-          image: {{ include "conduit-helm.appImage" (dict "root" . "component" .Values.admin) }}
+          image: {{ include "conduit-helm.adminImage" . }}
           imagePullPolicy: {{ default .Values.global.image.imagePullPolicy .Values.admin.image.imagePullPolicy }}
           command:
             {{- with .Values.admin.extraArgs }}
@@ -86,6 +86,10 @@ spec:
               {{- toYaml . | nindent 12 }}
             {{- end }}
           env:
+            - name: PORT
+              value: "8080"
+            - name: HOSTNAME
+              value: "0.0.0.0"
             - name: CONDUIT_NAMESPACE
               value: {{ .Release.Namespace }}
             - name: MASTER_KEY

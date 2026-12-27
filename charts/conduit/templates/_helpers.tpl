@@ -252,6 +252,22 @@ conduit-database-secret
 {{- include "conduit-helm.image" (dict "repository" $repo "tag" $tag "digest" $digest) -}}
 {{- end }}
 
+{{/*
+Image of the admin UI. It has its own releases, so the default tag is the first one for the minor version of the chart:
+"v0.17.0" for appVersion "0.17.3". A prerelease needs the UI release of the same version: "v0.17.0-alpha.15".
+*/}}
+{{- define "conduit-helm.adminImage" -}}
+{{- $version := semver .Chart.AppVersion -}}
+{{- $tag := printf "v%d.%d.0" $version.Major $version.Minor -}}
+{{- if $version.Prerelease -}}
+{{- $tag = printf "v%s" (trimPrefix "v" .Chart.AppVersion) -}}
+{{- end -}}
+{{- $image := merge (dict "tag" (default $tag .Values.admin.image.tag)) .Values.admin.image -}}
+{{- if $image.digest -}}{{- $_ := set $image "tag" "" -}}{{- end -}}
+{{- $repo := printf "%s/%s" (default .Values.global.image.repository $image.repository) $image.name -}}
+{{- include "conduit-helm.image" (dict "repository" $repo "tag" $image.tag "digest" $image.digest) -}}
+{{- end }}
+
 {{- define "conduit-helm.containerSecurityContext" -}}
 {{- $ctx := .component.securityContext | default .root.Values.securityContext -}}
 {{- if not (empty $ctx) }}
@@ -325,23 +341,68 @@ app: {{ $app }}
 {{- end }}
 
 {{/*
-Validate global image tag version (must be 'latest', 'dev', 'next', or >= Chart.AppVersion)
+Validate the tags of the Conduit images. The global tag must be 'latest', 'dev', 'next', or a version from 0.17 on. A tag
+of one component is only checked for images of conduitplatform, and only if it is a version
 */}}
 {{- define "conduit-helm.validateImageTag" -}}
+{{- $see := "To upgrade from 0.16, or to stay on it, see 'Upgrading from 0.3.0 to 0.4.0' in the README of the chart" -}}
+{{- $min := "0.17.0-0" -}}
 {{- $tag := default "" .Values.global.image.tag -}}
-{{- $min := .Chart.AppVersion -}}
-{{- if and $tag (not (eq $tag "latest")) (not (eq $tag "dev")) (not (eq $tag "next")) (semverCompare (printf "<%s" $min) $tag) -}}
-{{- fail (printf "global.image.tag '%s' is not supported by this chart; use 'latest', 'dev', 'next' or %s+" $tag $min) -}}
+{{- if not (has $tag (list "" "latest" "dev" "next")) -}}
+{{- if semverCompare (printf "<%s" $min) $tag -}}
+{{- fail (printf "global.image.tag '%s' is not supported by this chart; use 'latest', 'dev', 'next' or 0.17.0+. %s" $tag $see) -}}
+{{- end -}}
+{{- end -}}
+{{- $components := dict "global" .Values.global "core" .Values.core "database" .Values.database "router" .Values.router -}}
+{{- range $module, $spec := .Values.install -}}
+{{- if and $spec $spec.enabled -}}{{- $_ := set $components (printf "install.%s" $module) $spec -}}{{- end -}}
+{{- end -}}
+{{- range $key, $spec := $components -}}
+{{- $image := default dict $spec.image -}}
+{{- $tag := toString (default "" $image.tag) -}}
+{{- $repository := default $.Values.global.image.repository $image.repository -}}
+{{- if and (hasSuffix "conduitplatform" $repository) (regexMatch "^v?[0-9]+\\.[0-9]+\\.[0-9]+" $tag) (not $image.digest) -}}
+{{- if semverCompare (printf "<%s" $min) $tag -}}
+{{- fail (printf "%s.image.tag '%s' is not supported by this chart; all modules must run 0.17.0+. %s" $key $tag $see) -}}
+{{- else if hasPrefix "v" $tag -}}
+{{- fail (printf "%s.image.tag '%s' does not exist: images are tagged without a leading 'v' since 0.17, use '%s'" $key $tag (trimPrefix "v" $tag)) -}}
+{{- end -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}
 
 {{/*
-Reject embeddings workload without GRPC_KEY
+Reject settings of 0.16 that Conduit 0.17 does not support. Included by the template that would fail on them otherwise
 */}}
-{{- define "conduit-helm.validateEmbeddings" -}}
-{{- $embeddings := default dict .Values.install.embeddings -}}
-{{- if and $embeddings.enabled (not .Values.global.secret.grpc_enable) -}}
-{{- fail "install.embeddings.enabled=true requires global.secret.grpc_enable=true so GRPC_KEY is mounted" -}}
+{{- define "conduit-helm.validateV17" -}}
+{{- $see := "see 'Upgrading from 0.3.0 to 0.4.0' in the README of the chart" -}}
+{{- range $module, $name := dict "email" "email" "forms" "forms" "notification" "push-notifications" "sms" "sms" -}}
+{{- $spec := default dict (index $.Values.install $module) -}}
+{{- $image := default dict $spec.image -}}
+{{- if and $spec.enabled (eq $name (default $name $image.name)) -}}
+{{- fail (printf "install.%s.enabled=true is not supported: Conduit 0.17 has no %s module%s; %s" $module $name (ternary "" ", use install.communications" (eq $module "forms")) $see) -}}
+{{- end -}}
+{{- end -}}
+{{- if not .Values.global.secret.grpc_enable -}}
+{{- fail (printf "global.secret.grpc_enable=false is not supported: Conduit 0.17 requires GRPC_KEY; %s" $see) -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+Refuse to upgrade while 0.16 is running: a rolling update would run both versions side by side on one database. The
+lookup finds nothing with `helm template`, so tools that only render the chart are not protected
+*/}}
+{{- define "conduit-helm.validateRunningVersion" -}}
+{{- if .Release.IsUpgrade -}}
+{{- range $name := list (include "conduit-helm.core.fullname" .) (include "conduit-helm.database.fullname" .) -}}
+{{- $deployment := lookup "apps/v1" "Deployment" $.Release.Namespace $name | default dict -}}
+{{- if $deployment.spec -}}
+{{- $image := (first $deployment.spec.template.spec.containers).image -}}
+{{- if and (gt (int $deployment.spec.replicas) 0) (regexMatch ":v?0\\.([0-9]|1[0-6])\\." $image) -}}
+{{- fail (printf "Deployment '%s' still runs %s. Stop Conduit 0.16 before the upgrade, both versions must not run side by side; see 'Upgrading from 0.3.0 to 0.4.0' in the README of the chart" $name $image) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}
 

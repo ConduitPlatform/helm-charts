@@ -1,0 +1,16 @@
+# Every built-in module.
+install:
+  authentication:
+    enabled: true
+  authorization:
+    enabled: true
+  chat:
+    enabled: true
+  communications:
+    enabled: true
+  functions:
+    enabled: true
+  storage:
+    enabled: true
+  embeddings:
+    enabled: true
