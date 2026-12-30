@@ -1,2 +1,2 @@
 {{- include "conduit-helm.validateImageTag" . -}}
-{{- include "conduit-helm.validateEmbeddings" . -}}
+{{- include "conduit-helm.validateRunningVersion" . -}}

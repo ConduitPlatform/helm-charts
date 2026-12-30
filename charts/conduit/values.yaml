@@ -18,7 +18,7 @@ global:
     # -- Global repository option
     repository: conduitplatform
     # -- Overrides the global Conduit image tag whose default is the chart appVersion
-    tag: v0.16.17
+    tag: ""
     # -- If defined, a imagePullPolicy applied to all Conduit deployments
     imagePullPolicy: IfNotPresent
     # -- Optional image digest; when set, takes precedence over tag
@@ -81,11 +81,11 @@ global:
   # -- Pod `terminationGracePeriodSeconds` of core, database, router and the `install.*` modules (overridable per component). Must exceed the app's ~5s drain (`SHUTDOWN_DRAIN_MS`) plus its 15s shutdown timeout (`SHUTDOWN_TIMEOUT_MS`) and the router `preStop` sleep
   terminationGracePeriodSeconds: 30
   secret:
-    # -- Use this Secret instead of creating one. Must contain MASTER_KEY and, if grpc_enable, GRPC_KEY.
+    # -- Use this Secret instead of creating one. Must contain MASTER_KEY and GRPC_KEY.
     existingSecret: ""
     # -- Master Secret override. Must be given in b64 format.
     MASTER_KEY:
-    # -- Optional GRPC Key option
+    # -- Required by Conduit 0.17
     grpc_enable: true
     # -- Optional GRPC Key override. Must be given in b64 format.
     GRPC_KEY:
@@ -148,10 +148,11 @@ install:
       name: chat
     metrics:
       enabled: true
-  email:
-    enabled: false
+  # -- Email, SMS and push notifications. Enabled by default, as push notifications were
+  communications:
+    enabled: true
     image:
-      name: email
+      name: communications
     metrics:
       enabled: true
   authorization:
@@ -166,31 +167,13 @@ install:
       name: functions
     metrics:
       enabled: true
-  forms:
-    enabled: false
-    image:
-      name: forms
-    metrics:
-      enabled: true
-  notification:
-    enabled: true
-    image:
-      name: push-notifications
-    metrics:
-      enabled: true
-  sms:
-    enabled: false
-    image:
-      name: sms
-    metrics:
-      enabled: true
   storage:
     enabled: false
     image:
       name: storage
     metrics:
       enabled: true
-  # -- Embeddings Kubernetes workload, not module-config workers. Disabled by default. Requires global.secret.grpc_enable=true.
+  # -- Embeddings Kubernetes workload, not module-config workers. Disabled by default.
   embeddings:
     enabled: false
     image:
@@ -385,11 +368,11 @@ admin:
   image:
     # -- Image name
     name: conduit-ui
-    # -- Intended images are from Dockerhub registry. Reminder: use tag latest for them.
+    # -- Intended images are from Dockerhub registry.
     repository: ""
-    # -- Tag to use for the Admin Panel image
-    # @default -- `""` (defaults to global.image.tag)
-    tag: latest
+    # -- Tag to use for the Admin Panel image. It has its own releases, tagged with a leading `v`
+    # @default -- `""` (the first release for the minor version of the chart appVersion, e.g. `v0.17.0`; for a prerelease the same version)
+    tag: ""
     digest: ""
     # -- Image pull policy for the Admin Panel image
     # @default -- `""` (defaults to global.image.imagePullPolicy)

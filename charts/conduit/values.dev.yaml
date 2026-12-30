@@ -11,20 +11,14 @@ global:
     imagePullPolicy: Always
   enableServiceMonitors: false
 install:
-  sms:
-    enabled: false
-  forms:
-    enabled: false
   authentication:
     enabled: true
   authorization:
     enabled: true
   chat:
     enabled: false
-  notification:
-    enabled: false
-  email:
-    enabled: false
+  communications:
+    enabled: true
   storage:
     enabled: false
   embeddings:

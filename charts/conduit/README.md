@@ -1,6 +1,6 @@
 # Conduit
 
-![Version: 0.3.0](https://img.shields.io/badge/Version-0.3.0-informational?style=flat-square)  ![Type: application](https://img.shields.io/badge/Type-application-informational?style=flat-square)  ![AppVersion: v0.16.17](https://img.shields.io/badge/AppVersion-v0.16.17-informational?style=flat-square)
+![Version: 0.4.0](https://img.shields.io/badge/Version-0.4.0-informational?style=flat-square)  ![Type: application](https://img.shields.io/badge/Type-application-informational?style=flat-square)  ![AppVersion: 0.17.0-alpha.15](https://img.shields.io/badge/AppVersion-0.17.0--alpha.15-informational?style=flat-square)
 
 Conduit is a NodeJS-based Self-Hosted backend, that aims to cut down development times by providing ready-made modules that offer common functionality out of the box, and allowing maximum flexibility to add custom functionality.
 
@@ -65,7 +65,17 @@ kubectl port-forward svc/<release>-conduit-admin 8000:80
 
 For more advanced options, there is also support for Ingress as well as NodePort and LoadBalancer configurations.
 
-After reaching the UI the first time you can login with username: admin and password: admin.
+Log in with the username `admin`. The first password is random, and core prints it once to its log:
+
+```console
+kubectl logs deploy/<release>-conduit-core | grep Password:
+```
+
+To choose it yourself, set `INITIAL_ADMIN_PASSWORD` (at least 12 characters) in `core.env` or `core.envFrom`. You are asked to change it at the first login.
+
+The login works on `localhost` or over HTTPS only, so an Ingress for the admin UI needs TLS.
+
+The `local` provider of the storage module keeps files in its container and serves them on port 3100, which the chart does not expose. Use a cloud provider for it.
 
 ## Deployment options
 
@@ -100,8 +110,6 @@ b) External Prometheus. Set `.Values.externalPrometheus.url` to the Prometheus H
 `install.embeddings.enabled` deploys the embeddings Kubernetes workload only. It is not the embeddings module-config `enabled` flag that starts generation or search workers.
 
 Set `install.embeddings.enabled=true` only after `conduitplatform/embeddings` exists at `install.embeddings.image.tag` (defaults to `global.image.tag`). Chart `appVersion` does not mean that image exists.
-
-Requires `global.secret.grpc_enable=true` (`GRPC_KEY`). The chart rejects `install.embeddings.enabled=true` when gRPC secrets are disabled.
 
 Deploy the workload with module-config workers still disabled, then enable workers after the pod is running. `install.embeddings.enabled: false` removes the Deployment/Service; vector fields, indexes, embedding configs, and Redis queue state are retained.
 
@@ -159,6 +167,37 @@ The default probes query the gRPC health names `liveness` and `readiness`, so co
 
 The gRPC probes are native Kubernetes probes and need Kubernetes 1.24+.
 
+## Upgrading from 0.3.0 to 0.4.0
+
+This version deploys Conduit 0.17 instead of 0.16. To stay on 0.16, keep your version of the chart (`--version`). With 0.3.0 set `global.image.tag=v0.16.36` and `global.healthNames.enabled=false`: 0.16 does not answer the health names, so the pods never become ready with the defaults of 0.3.0.
+
+What changes:
+
+- `install.communications` replaces `install.email`, `install.sms` and `install.notification`, and takes over their settings from the database on its first start. It is enabled by default, as `install.notification` was. Custom modules that call the old modules need to call `communications`. There is no `forms` module anymore.
+- The default image tag is the chart's `appVersion`, without a leading `v`. `global.image.tag` and `admin.image.tag` are empty by default.
+- `global.secret.grpc_enable=false` is not supported anymore. Conduit 0.17 also refuses the old default master key `M4ST3RK3Y`, but the chart never used it by itself.
+- An `admin` user that still has the password `admin` gets a random one, printed to the log of core.
+- The admin UI is a new application. It is configured with `API_BASE_URL` and `ADMIN_SOCKET_URL` instead of `CONDUIT_URL` and `CONDUIT_API`, and its login works only over HTTPS or on `localhost`.
+- Images run as uid and gid 1000. Volumes of the storage module must be writable for them.
+
+The chart refuses to render with the settings above that do not work anymore, before anything in the cluster changes. The keys in the Secret and the database are kept. Conduit 0.17 changes the database, and `helm rollback` does not undo that, so:
+
+1. Back up the database, and try the upgrade with a copy of it. The bundled MongoDB keeps its version and its volume.
+2. Remove `global.image.tag`, `admin.image.tag`, the `image.tag` of `core`, `database`, `router` and the modules, and the entries for `email`, `sms`, `notification` and `forms` from your values. Set `install.communications.enabled` to what you need.
+3. Compare with `helm template`.
+4. Stop 0.16 except for its database and Redis, and wait until its pods are gone. Both versions must not run side by side during a rolling update: the new database module would keep old schemas, and then the admin password cannot be changed. `helm upgrade` refuses to start while 0.16 is running, but tools that only render the chart, such as Argo CD, do not notice it. If that happened, restart it with `kubectl rollout restart deploy/<release>-conduit-database-provider`. For a release called `conduit`, leave out the prefix `<release>-`:
+
+```console
+kubectl scale deploy --replicas=0 -l 'app.kubernetes.io/instance=<release>,app notin (<release>-conduit-mongodb,<release>-conduit-redis)'
+kubectl wait pod --for=delete --timeout=120s -l 'app.kubernetes.io/instance=<release>,app notin (<release>-conduit-mongodb,<release>-conduit-redis)'
+```
+
+5. Upgrade with your values file. Do not use `--reuse-values`, which keeps the defaults of the old chart:
+
+```console
+helm upgrade <release> conduit-platform/conduit --version 0.4.0 --reset-values -f values.yaml
+```
+
 ## Upgrading from 0.2.x to 0.3.0
 
 - Every pod rolls: the pod templates of core, database, router and all modules change (startup probe, probe timeouts, `terminationGracePeriodSeconds`, registered addresses, and the router `preStop`).
@@ -206,7 +245,7 @@ global:
 
 ## Ingress TLS
 
-`<component>.ingress.tls` (`router`, `core`, `admin`) renders `spec.tls` from the list as given. The scheme of the generated public URLs (`__DEFAULT_HOST_URL` of core and router, and `CONDUIT_API` for the admin UI, which follows `core.ingress`) is `https` when the corresponding `tls` is non-empty and `http` otherwise. Set `core.ingress.scheme` / `router.ingress.scheme` to `https` (or `http`) to override that, for example when TLS terminates in front of the Ingress (a load balancer, the ingress controller's default certificate, a service mesh) and no `spec.tls` block is wanted. `admin.ingress.tls` only affects the admin Ingress.
+`<component>.ingress.tls` (`router`, `core`, `admin`) renders `spec.tls` from the list as given. The scheme of the generated public URLs (`__DEFAULT_HOST_URL` of core and router, and `ADMIN_SOCKET_URL` for the admin UI, which follows `core.ingress`) is `https` when the corresponding `tls` is non-empty and `http` otherwise. Set `core.ingress.scheme` / `router.ingress.scheme` to `https` (or `http`) to override that, for example when TLS terminates in front of the Ingress (a load balancer, the ingress controller's default certificate, a service mesh) and no `spec.tls` block is wanted. `admin.ingress.tls` only affects the admin Ingress.
 
 ```yaml
 router:
@@ -259,7 +298,7 @@ The database module reads `DB_CONN_URI` and `DB_TYPE` from `conduit-database-sec
 | global.healthNames.enabled | bool | `true` | Use the `liveness`/`readiness` health names: the probes query them and the headless Services stop publishing not-Ready addresses. Requires images that answer them; `false` queries `""` instead. Overridable per component with `healthNames.enabled` |
 | global.image.imagePullPolicy | string | `"Always"` | If defined, a imagePullPolicy applied to all Conduit deployments |
 | global.image.repository | string | `"conduitplatform"` | Global repository option |
-| global.image.tag | string | `"latest"` | Overrides the global Conduit image tag whose default is the chart appVersion |
+| global.image.tag | string | `""` | Overrides the global Conduit image tag whose default is the chart appVersion |
 | global.nodeSelector | object | `{}` | nodeSelector for all Deployments unless a component override is set |
 | global.priorityClassName | string | `""` | Name of an existing PriorityClass for all Deployments unless a component override is set |
 | global.probes.liveness.enabled | bool | `true` | Set to false to omit liveness probes everywhere (overridable per component with `livenessProbe.enabled`) |
@@ -275,7 +314,7 @@ The database module reads `DB_CONN_URI` and `DB_TYPE` from `conduit-database-sec
 | global.probes.startup.timeoutSeconds | int | `5` | Startup probe timeout |
 | global.secret.GRPC_KEY | string | `nil` | Optional GRPC Key override. Must be given in b64 format. |
 | global.secret.MASTER_KEY | string | `nil` | Master Secret override. Must be given in b64 format. |
-| global.secret.grpc_enable | bool | `true` | Optional GRPC Key option |
+| global.secret.grpc_enable | bool | `true` | Required by Conduit 0.17 |
 | global.terminationGracePeriodSeconds | int | `30` | Pod `terminationGracePeriodSeconds` of core, database, router and `install.*` modules (overridable per component). Must exceed the app's ~5s drain plus 15s shutdown timeout, and the router `preStop` sleep |
 | global.tolerations | list | `[]` | Tolerations for all Deployments unless a component override is set |
 
@@ -341,8 +380,8 @@ The database module reads `DB_CONN_URI` and `DB_TYPE` from `conduit-database-sec
 | admin.extraContainers | list | `[]` | Additional containers to be added to the admin pod |
 | admin.image.imagePullPolicy | string | `""` (defaults to global.image.imagePullPolicy) | Image pull policy for the Admin Panel image |
 | admin.image.name | string | `"conduit-ui"` | Image name |
-| admin.image.repository | string | `""` | Intended images are from Dockerhub registry. Reminder: use tag latest for them. |
-| admin.image.tag | string | `"latest"` | Tag to use for the Admin Panel image |
+| admin.image.repository | string | `""` | Intended images are from Dockerhub registry. |
+| admin.image.tag | string | `""` (the first release for the minor version of the chart appVersion, e.g. `v0.17.0`; for a prerelease the same version) | Tag to use for the Admin Panel image. It has its own releases, tagged with a leading `v` |
 | admin.ingress | object | `{"annotations":null,"enabled":false,"extraPaths":[],"hostName":"","tls":[]}` | Enable an ingress resource for the Admin Panel |
 | admin.ingress.annotations | string | `nil` | Additional ingress annotations |
 | admin.ingress.extraPaths | list | `[]` | Additional ingress paths |

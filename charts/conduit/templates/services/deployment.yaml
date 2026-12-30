@@ -1,3 +1,4 @@
+{{- include "conduit-helm.validateV17" . -}}
 {{ $moduleSettings := index .Values "module-settings" }}
 {{- range $module, $spec := .Values.install -}}
 {{- $specService := default (dict) $spec.service -}}
